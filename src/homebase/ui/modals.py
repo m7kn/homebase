@@ -16,7 +16,7 @@ class _ModalActionItem(urwid.WidgetWrap):
         cols = urwid.Columns(
             [
                 ("weight", 1, urwid.Text(f" {label}", wrap="clip")),
-                ("fixed", 10, urwid.Text(("footer_key", f"[{shortcut}] ") if shortcut else "", align="right")),
+                ("fixed", 10, urwid.Text(("modal_key", f"[{shortcut}] ") if shortcut else "", align="right")),
             ],
             dividechars=1,
         )
@@ -48,6 +48,8 @@ class ModalDialog(urwid.WidgetWrap):
         body: urwid.Widget,
         close_hint: str,
         *,
+        width: int,
+        desired_rows: int,
         on_close: Callable[[], None],
         close_keys: tuple[str, ...] = ("esc",),
         on_activate: Callable[[urwid.Widget | None], None] | None = None,
@@ -56,8 +58,10 @@ class ModalDialog(urwid.WidgetWrap):
         self._close_keys = frozenset(close_keys)
         self._on_activate = on_activate
         self._body = body
+        self.width = width
+        self.desired_rows = desired_rows
 
-        footer = urwid.Text(("muted", f" {close_hint}"), align="right")
+        footer = urwid.Text(("modal_muted", f" {close_hint}"), align="right")
         pile = urwid.Pile(
             [
                 ("weight", 1, body),
@@ -65,13 +69,14 @@ class ModalDialog(urwid.WidgetWrap):
                 ("pack", footer),
             ]
         )
+        padded = urwid.Padding(pile, left=1, right=1)
         box = urwid.LineBox(
-            urwid.Padding(pile, left=1, right=1),
+            urwid.AttrMap(padded, "modal_bg"),
             title=f" {title} ",
             title_align="left",
-            title_attr="card_title",
+            title_attr="modal_header",
         )
-        super().__init__(urwid.AttrMap(box, "modal_bg"))
+        super().__init__(urwid.AttrMap(box, "modal_border"))
 
     def keypress(self, size: tuple[int, int], key: str) -> str | None:
         if key == "window resize":
@@ -142,6 +147,8 @@ def build_action_menu_modal(
         strings.modals.action_menu_title,
         listbox,
         strings.modals.close_hint,
+        width=56,
+        desired_rows=len(items) + 6,
         on_close=on_close,
         close_keys=("esc", "f10", " ", ":"),
         on_activate=_activate,
@@ -156,44 +163,50 @@ def build_help_modal(
 ) -> ModalDialog:
     """Build the scrollable Keyboard Shortcuts & Diagnostics Help modal (? / F1)."""
     rows: list[urwid.Widget] = [
-        urwid.Text(("header", strings.common.help_shortcuts_title)),
+        urwid.Text(("modal_header", strings.common.help_shortcuts_title)),
         urwid.Divider(" "),
     ]
 
     for key_label, desc in strings.common.help_shortcuts:
         row = urwid.Columns(
             [
-                ("fixed", 20, urwid.Text(("footer_key", key_label))),
-                ("weight", 1, urwid.Text(("modal_item", desc))),
+                ("fixed", 20, urwid.Text(("modal_key", key_label))),
+                ("weight", 1, urwid.Text(("modal_desc", desc))),
             ],
             dividechars=1,
         )
-        rows.append(SelectableRow(row))
+        rows.append(
+            SelectableRow(row, normal_attr="modal_item", focus_attr="modal_focus")
+        )
 
     rows.extend(
         [
             urwid.Divider(" "),
-            urwid.Text(("header", strings.common.help_diagnostics_title)),
+            urwid.Text(("modal_header", strings.common.help_diagnostics_title)),
             urwid.Divider(" "),
         ]
     )
 
     for tool_name, status in diagnostics.items():
-        attr = "ok" if status not in ("missing", "none") else "warn"
+        attr = "modal_ok" if status not in ("missing", "none") else "modal_warn"
         row = urwid.Columns(
             [
-                ("fixed", 20, urwid.Text(("key", tool_name))),
+                ("fixed", 20, urwid.Text(("modal_key", tool_name))),
                 ("weight", 1, urwid.Text((attr, status))),
             ],
             dividechars=1,
         )
-        rows.append(SelectableRow(row))
+        rows.append(
+            SelectableRow(row, normal_attr="modal_item", focus_attr="modal_focus")
+        )
 
     listbox = VimListBox(urwid.SimpleFocusListWalker(rows))
     return ModalDialog(
         strings.modals.help_title,
         listbox,
         strings.modals.close_hint,
+        width=74,
+        desired_rows=len(rows) + 4,
         on_close=on_close,
         close_keys=("esc", "?", "f1", "q"),
     )
@@ -209,27 +222,49 @@ def build_unit_status_modal(
     """Build the systemd unit status and journal output modal."""
     lines = status_output.splitlines() or [strings.common.no_data]
     rows: list[urwid.Widget] = [
-        SelectableRow(urwid.Text(("modal_item", line))) for line in lines
+        SelectableRow(
+            urwid.Text(line),
+            normal_attr="modal_item",
+            focus_attr="modal_focus",
+        )
+        for line in lines
     ]
     listbox = VimListBox(urwid.SimpleFocusListWalker(rows))
     return ModalDialog(
         strings.modals.unit_status_title.format(unit=unit_name),
         listbox,
         strings.modals.close_hint,
+        width=74,
+        desired_rows=len(rows) + 4,
         on_close=on_close,
         close_keys=("esc", "enter", "q"),
     )
 
 
+class _ContentSizedOverlay(urwid.Overlay):
+    """Center a modal and clamp its size to the available terminal space."""
+
+    def __init__(self, dialog: ModalDialog, background: urwid.Widget) -> None:
+        self._dialog = dialog
+        super().__init__(
+            dialog,
+            background,
+            align="center",
+            width=dialog.width,
+            valign="middle",
+            height=dialog.desired_rows,
+        )
+
+    def render(self, size: tuple[int, int], focus: bool = False) -> urwid.Canvas:
+        if len(size) == 2:
+            term_cols, term_rows = size
+            width = max(1, min(self._dialog.width, term_cols - 4))
+            height = max(1, min(self._dialog.desired_rows, term_rows - 4))
+            if (width, height) != (self.width_amount, self.height_amount):
+                self.set_overlay_parameters("center", width, "middle", height)
+        return super().render(size, focus)
+
+
 def wrap_modal_overlay(dialog: ModalDialog, background: urwid.Widget) -> urwid.Overlay:
     """Center a ModalDialog as an urwid.Overlay over the main screen."""
-    return urwid.Overlay(
-        dialog,
-        background,
-        align="center",
-        width=("relative", 72),
-        valign="middle",
-        height=("relative", 78),
-        min_width=52,
-        min_height=16,
-    )
+    return _ContentSizedOverlay(dialog, background)

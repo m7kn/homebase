@@ -105,10 +105,12 @@ class SelectableRow(urwid.WidgetWrap):
         *,
         payload: Any = None,
         hint_kind: str = "none",
+        normal_attr: str = "row_normal",
+        focus_attr: str = "row_focus",
     ) -> None:
         self.payload = payload
         self.hint_kind = hint_kind
-        super().__init__(urwid.AttrMap(inner, "row_normal", "row_focus"))
+        super().__init__(urwid.AttrMap(inner, normal_attr, focus_attr))
 
     def selectable(self) -> bool:
         return True
