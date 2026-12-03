@@ -93,6 +93,7 @@ class StorageConfig:
     usage_warn: float = 75.0
     usage_crit: float = 90.0
     file_manager: str = ""
+    file_manager_terminal: bool = False
 
 
 @dataclass(frozen=True)
@@ -464,6 +465,13 @@ def _parse_storage(table: dict[str, object], warnings: list[str]) -> StorageConf
         file_manager=_read_str(
             table, "file_manager", "", section="storage", warnings=warnings, strip=True
         ),
+        file_manager_terminal=_read_bool(
+            table,
+            "file_manager_terminal",
+            False,
+            section="storage",
+            warnings=warnings,
+        ),
     )
     if config.usage_warn > config.usage_crit:
         warnings.append("[storage] usage_warn is greater than usage_crit")
@@ -661,8 +669,11 @@ excluded_mountpoints = []
 protected_mountpoints = ["/", "/boot", "/efi", "/home"]
 usage_warn = 75.0
 usage_crit = 90.0
-# Empty = xdg-open; otherwise a command, e.g. "thunar" or "kitty -e yazi"
+# Empty = xdg-open; otherwise a command, e.g. "thunar" or "dolphin"
 file_manager = ""
+# false = graphical file manager (launched silently in the background)
+# true = terminal file manager (yazi, ranger, lf, mc, nnn) run in this terminal
+file_manager_terminal = false
 
 [network]
 hide_loopback = false

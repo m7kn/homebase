@@ -20,7 +20,7 @@ A lightweight, keyboard-driven terminal system dashboard (TUI) for Linux built w
 - Python `>= 3.12`
 - `urwid >= 2.6.0`
 - Standard Linux CLI utilities (`lsblk`, `findmnt`, `ip`)
-- Optional utilities with graceful fallback: `udisksctl`, `lspci`, `lsusb`, `smartctl`, `nvidia-smi`, `sensors`, `systemctl`, `wl-copy` / `xclip` / `xsel`, and terminal file managers (`yazi`, `lf`, `ranger`, `mc`)
+- Optional utilities with graceful fallback: `udisksctl`, `lspci`, `lsusb`, `smartctl`, `nvidia-smi`, `sensors`, `systemctl`, `wl-copy` / `xclip` / `xsel`, and terminal file managers (`yazi`, `ranger`, `lf`, `mc`, `nnn`)
 
 ## Installation & Running
 
@@ -90,7 +90,7 @@ footer. Partial files are supported: any omitted key keeps its default.
 - `[ui]` – `sidebar_width`, `show_footer_hints`
 - `[theme]` – `preset` (`dark` / `solarized` / `light`) plus optional `border`, `accent`, `ok`, `warn`, `err`, `muted`, `selected_bg`, `selected_fg` overrides
 - `[compute]` – `unit_system` (`binary` GiB/MiB or `decimal` GB/MB), `temp_unit` (`celsius` / `fahrenheit`), and `cpu_*`, `ram_*`, `temp_*` warn/crit thresholds
-- `[storage]` – loop/zram hiding, `excluded_fstypes`, `excluded_mountpoints`, `protected_mountpoints`, `usage_warn` / `usage_crit`, and `file_manager` (empty = `xdg-open`, e.g. `"kitty -e yazi"`)
+- `[storage]` – loop/zram hiding, `excluded_fstypes`, `excluded_mountpoints`, `protected_mountpoints`, `usage_warn` / `usage_crit`, `file_manager` (empty = `xdg-open`, e.g. `"thunar"`), and `file_manager_terminal` (`false` = graphical, launched silently in the background; `true` = terminal file manager such as `yazi`, `ranger`, `lf`, `mc`, `nnn`, run in the current terminal)
 - `[network]` – `hide_loopback`, `hide_virtual` (`veth*`, `docker*`, `virbr*`, `br-*`)
 - `[services]` – `show_running`, `pinned_units`, `ignored_failed_units`
 - `[environment]` – `extra_key_variables`, `mask_sensitive`, `sensitive_patterns`, `unmasked_whitelist`
@@ -133,7 +133,8 @@ excluded_mountpoints = []
 protected_mountpoints = ["/", "/boot", "/efi", "/home"]
 usage_warn = 75.0
 usage_crit = 90.0
-file_manager = ""           # empty = xdg-open, or e.g. "thunar" / "kitty -e yazi"
+file_manager = ""           # empty = xdg-open, or e.g. "thunar" / "dolphin" / "strata"
+file_manager_terminal = false  # false = graphical (background), true = yazi / ranger / lf / mc / nnn
 
 [network]
 hide_loopback = false

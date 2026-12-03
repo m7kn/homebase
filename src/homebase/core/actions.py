@@ -88,8 +88,21 @@ def get_tool_diagnostics(config: AppConfig) -> dict[str, str]:
     return diag
 
 
+def uses_terminal_file_manager(config: AppConfig) -> bool:
+    """Return True when the configured file manager must run in this terminal."""
+    return config.storage.file_manager_terminal and bool(
+        config.storage.file_manager.strip()
+    )
+
+
 def launch_file_manager(target_path: str, config: AppConfig) -> ActionResult:
-    """Launch the configured file manager command in target_path (blocking)."""
+    """Launch the configured file manager for target_path.
+
+    Graphical file managers (including xdg-open and custom commands such as
+    ``strata``) are detached silently so they never draw over the urwid screen.
+    Terminal file managers run synchronously and rely on the caller to suspend
+    the urwid screen around the call.
+    """
     if not os.path.isdir(target_path):
         return ActionResult(success=False, message=f"Directory not found: {target_path}")
     parts = file_manager_command(config.storage.file_manager)
@@ -97,9 +110,22 @@ def launch_file_manager(target_path: str, config: AppConfig) -> ActionResult:
     resolved = check_tool(executable) or shutil.which(executable)
     if resolved is None:
         return ActionResult(success=False, message=f"Missing tool: {executable}")
+    cmd = [resolved, *parts[1:], target_path]
     try:
-        proc = subprocess.run([resolved, *parts[1:], target_path], cwd=target_path, check=False)
-        return ActionResult(success=proc.returncode == 0, message=target_path)
+        if uses_terminal_file_manager(config):
+            proc = subprocess.run(cmd, cwd=target_path, check=False)
+            return ActionResult(success=proc.returncode == 0, message=target_path)
+        subprocess.Popen(
+            cmd,
+            cwd=target_path,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return ActionResult(success=True, message=target_path)
+    except FileNotFoundError:
+        return ActionResult(success=False, message=f"Missing tool: {executable}")
     except OSError as exc:
         return ActionResult(success=False, message=str(exc))
 

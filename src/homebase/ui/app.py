@@ -271,10 +271,27 @@ class HomebaseApp(ViewCallbacks):
             )
 
     def open_path(self, path: str) -> None:
-        self._run_suspended(
-            lambda: actions.launch_file_manager(path, self.config),
-            action_label=self.strings.modals.act_open_fm,
-        )
+        action_label = self.strings.modals.act_open_fm
+        if actions.uses_terminal_file_manager(self.config):
+            self._run_suspended(
+                lambda: actions.launch_file_manager(path, self.config),
+                action_label=action_label,
+            )
+            return
+        try:
+            res = actions.launch_file_manager(path, self.config)
+        except (FileNotFoundError, OSError) as exc:
+            res = ActionResult(success=False, message=str(exc))
+        if self.loop is not None:
+            self.loop.draw_screen()
+        if not res.success:
+            self.show_status(
+                self.strings.status.action_failed.format(
+                    action=action_label,
+                    reason=res.message,
+                ),
+                is_error=True,
+            )
 
     def open_shell(self, path: str) -> None:
         self._run_suspended(
