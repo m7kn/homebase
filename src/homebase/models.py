@@ -192,3 +192,4 @@ class OverviewData:
 class ActionResult:
     success: bool
     message: str
+    needs_auth: bool = False

@@ -1,10 +1,18 @@
 """Single-line contextual shortcut and transient status footer bar."""
 
+import re
 from typing import Any
 
 import urwid
 
 from homebase.strings import Strings
+
+_POWER_OFF_HINT = re.compile(r"\s*\[P\]\s*Power-off\s*")
+
+
+def _strip_power_off_hint(text: str) -> str:
+    """Remove the [P] Power-off hint while preserving remaining spacing."""
+    return _POWER_OFF_HINT.sub("  ", text).strip()
 
 
 def _format_hint_markup(text: str) -> list[tuple[str, str] | str]:
@@ -55,8 +63,10 @@ class Footer(urwid.WidgetWrap):
         )
         super().__init__(urwid.AttrMap(cols, "footer"))
 
-    def set_hints(self, hints: str) -> None:
+    def set_hints(self, hints: str, *, allow_power_off: bool = True) -> None:
         """Update persistent left-side contextual hints."""
+        if not allow_power_off:
+            hints = _strip_power_off_hint(hints)
         self._current_hints = hints
         if self._alarm_handle is None:
             self._left_text.set_text(_format_hint_markup(hints))

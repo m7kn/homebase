@@ -30,7 +30,7 @@ def check_tool(executable: str) -> str | None:
 def run_command(
     args: list[str] | tuple[str, ...],
     *,
-    timeout: float = DEFAULT_TIMEOUT,
+    timeout: float | None = DEFAULT_TIMEOUT,
     input_text: str | None = None,
 ) -> CommandResult:
     """Run an external command safely with executable lookup and timeout."""
@@ -79,7 +79,9 @@ def run_command(
             stdout="",
             stderr="",
             timed_out=True,
-            error=f"Command timed out after {timeout:.1f}s: {executable}",
+            error=f"Command timed out after {timeout:.1f}s: {executable}"
+            if timeout is not None
+            else f"Command timed out: {executable}",
         )
     except OSError as exc:
         return CommandResult(

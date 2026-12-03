@@ -3,7 +3,7 @@
 import os
 from typing import Any
 
-from homebase.core.runner import run_command, run_json
+from homebase.core.runner import CommandResult, run_command, run_json
 from homebase.models import ActionResult, BlockDevice, StorageData
 
 _SMART_CACHE: dict[str, str] = {}
@@ -271,31 +271,67 @@ def get_storage_data(
     )
 
 
-def mount_device(kname: str) -> ActionResult:
+def can_power_off(dev: BlockDevice) -> bool:
+    """Return True only for hotplug or removable physical drives."""
+    return dev.hotplug or dev.removable
+
+
+def _run_udisksctl(action: str, dev_path: str, *, interactive: bool) -> CommandResult:
+    args = ["udisksctl", action, "-b", dev_path]
+    if not interactive:
+        args.append("--no-user-interaction")
+    if interactive:
+        return run_command(args, timeout=None)
+    return run_command(args)
+
+
+def mount_device(kname: str, *, interactive: bool = False) -> ActionResult:
     """Mount a block device via D-Bus udisksctl without sudo."""
     dev_path = f"/dev/{kname}" if not kname.startswith("/dev/") else kname
-    res = run_command(["udisksctl", "mount", "-b", dev_path, "--no-user-interaction"])
+    res = _run_udisksctl("mount", dev_path, interactive=interactive)
     if res.ok:
         msg = res.stdout.strip() or dev_path
         # udisksctl typically prints: "Mounted /dev/sdb1 at /run/media/..."
         if " at " in msg:
             msg = msg.split(" at ", 1)[1].rstrip(".")
         return ActionResult(success=True, message=msg)
+    if "NotAuthorizedCanObtain" in res.stderr:
+        return ActionResult(
+            success=False,
+            message=res.error or f"Authorization required to mount {dev_path}",
+            needs_auth=True,
+        )
     return ActionResult(success=False, message=res.error or f"Failed to mount {dev_path}")
 
 
-def unmount_device(kname: str) -> ActionResult:
+def unmount_device(kname: str, *, interactive: bool = False) -> ActionResult:
     """Unmount a block device via D-Bus udisksctl without sudo."""
     dev_path = f"/dev/{kname}" if not kname.startswith("/dev/") else kname
-    res = run_command(["udisksctl", "unmount", "-b", dev_path, "--no-user-interaction"])
+    res = _run_udisksctl("unmount", dev_path, interactive=interactive)
     if res.ok:
         return ActionResult(success=True, message=dev_path)
+    if "NotAuthorizedCanObtain" in res.stderr:
+        return ActionResult(
+            success=False,
+            message=res.error or f"Authorization required to unmount {dev_path}",
+            needs_auth=True,
+        )
     return ActionResult(success=False, message=res.error or f"Failed to unmount {dev_path}")
 
 
-def power_off_device(disk_kname: str) -> ActionResult:
-    """Safely power off a physical drive via udisksctl."""
+def power_off_device(
+    disk_kname: str,
+    *,
+    hotplug: bool = False,
+    removable: bool = False,
+) -> ActionResult:
+    """Safely power off a hotplug or removable physical drive via udisksctl."""
     dev_path = f"/dev/{disk_kname}" if not disk_kname.startswith("/dev/") else disk_kname
+    if not (hotplug or removable):
+        return ActionResult(
+            success=False,
+            message=f"Refusing to power off internal drive {dev_path}",
+        )
     res = run_command(["udisksctl", "power-off", "-b", dev_path, "--no-user-interaction"])
     if res.ok:
         return ActionResult(success=True, message=dev_path)

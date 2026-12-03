@@ -6,7 +6,8 @@ from typing import Any
 import urwid
 
 from homebase.config import AppConfig
-from homebase.core import actions, services
+from homebase.core import actions, services, storage
+from homebase.models import ActionResult, BlockDevice
 from homebase.strings import get_strings
 from homebase.ui.footer import Footer
 from homebase.ui.modals import (
@@ -175,7 +176,17 @@ class HomebaseApp(ViewCallbacks):
             "network_share": f.network_share_hints,
             "service": f.service_hints,
         }
-        self.footer.set_hints(hint_map.get(hint_kind, f.menu_hints))
+        self.footer.set_hints(
+            hint_map.get(hint_kind, f.menu_hints),
+            allow_power_off=self._focused_power_off_allowed(),
+        )
+
+    def _focused_power_off_allowed(self) -> bool:
+        row = self.active_view.get_focused_row()
+        dev = getattr(row, "payload", None)
+        if isinstance(dev, BlockDevice):
+            return storage.can_power_off(dev)
+        return True
 
     # --- ViewCallbacks ---
 
@@ -226,6 +237,51 @@ class HomebaseApp(ViewCallbacks):
                 is_error=True,
             )
 
+    def perform_storage_action(self, action: str, kname: str) -> ActionResult:
+        """Run a mount/unmount, retrying interactively when Polkit auth is required."""
+        if action == "mount":
+            fn = storage.mount_device
+            success_template = self.strings.status.mount_success
+            failure_action = self.strings.modals.act_mount
+        elif action == "unmount":
+            fn = storage.unmount_device
+            success_template = self.strings.status.unmount_success
+            failure_action = self.strings.modals.act_unmount
+        else:
+            return ActionResult(success=False, message=f"Unknown storage action: {action}")
+
+        res = fn(kname)
+        if not res.success and res.needs_auth:
+            res = self._retry_storage_action(fn, kname)
+
+        self.refresh_active(force_static=False)
+        if res.success:
+            self.show_status(success_template.format(target=res.message))
+        else:
+            self.show_status(
+                self.strings.status.action_failed.format(
+                    action=failure_action,
+                    reason=res.message,
+                ),
+                is_error=True,
+            )
+        if self.loop is not None:
+            self.loop.draw_screen()
+        return res
+
+    def _retry_storage_action(
+        self,
+        fn: Callable[..., ActionResult],
+        kname: str,
+    ) -> ActionResult:
+        if self.loop is None:
+            return fn(kname, interactive=True)
+        self.loop.screen.stop()
+        try:
+            return fn(kname, interactive=True)
+        finally:
+            self.loop.screen.start()
+
     def refresh_active(self, *, force_static: bool = False) -> None:
         self._safe_refresh_view(self.active_view, force_static=force_static)
         self._loaded_views.add(self._active_category)
@@ -247,6 +303,7 @@ class HomebaseApp(ViewCallbacks):
         dialog = build_action_menu_modal(
             self.strings,
             context_actions=ctx_actions,
+            allow_power_off=self._focused_power_off_allowed(),
             on_select_category=lambda cid: self.sidebar.select_category(cid, notify=True),
             on_toggle_hidden=self._toggle_system_mounts,
             on_refresh=self._manual_refresh,

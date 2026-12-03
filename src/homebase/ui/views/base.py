@@ -6,7 +6,7 @@ from typing import Protocol
 import urwid
 
 from homebase.core import storage
-from homebase.models import BlockDevice
+from homebase.models import ActionResult, BlockDevice
 from homebase.strings import Strings
 from homebase.ui.widgets import Card, SelectableRow, VimListBox
 
@@ -21,6 +21,7 @@ class ViewCallbacks(Protocol):
     def refresh_active(self, *, force_static: bool = False) -> None: ...
     def open_unit_modal(self, unit_name: str) -> None: ...
     def on_view_focus_changed(self) -> None: ...
+    def perform_storage_action(self, action: str, kname: str) -> ActionResult: ...
 
 
 class BaseView(urwid.WidgetWrap):
@@ -117,34 +118,24 @@ def handle_block_device_key(
     if key == "m":
         if dev.mountpoint is not None:
             return False
-        res = storage.mount_device(dev.kname)
-        if res.success:
-            callbacks.show_status(strings.status.mount_success.format(target=res.message))
-        else:
-            callbacks.show_status(
-                strings.status.action_failed.format(action=strings.modals.act_mount, reason=res.message),
-                is_error=True,
-            )
-        callbacks.refresh_active(force_static=False)
+        callbacks.perform_storage_action("mount", dev.kname)
         return True
 
     if key == "u":
         if dev.mountpoint is None:
             return False
-        res = storage.unmount_device(dev.kname)
-        if res.success:
-            callbacks.show_status(strings.status.unmount_success.format(target=dev.mountpoint))
-        else:
-            callbacks.show_status(
-                strings.status.action_failed.format(action=strings.modals.act_unmount, reason=res.message),
-                is_error=True,
-            )
-        callbacks.refresh_active(force_static=False)
+        callbacks.perform_storage_action("unmount", dev.kname)
         return True
 
     if key == "P":
+        if not storage.can_power_off(dev):
+            return True
         disk = dev.pkname or dev.kname
-        res = storage.power_off_device(disk)
+        res = storage.power_off_device(
+            disk,
+            hotplug=dev.hotplug,
+            removable=dev.removable,
+        )
         if res.success:
             callbacks.show_status(strings.status.power_off_success.format(device=f"/dev/{disk}"))
         else:
@@ -165,16 +156,9 @@ def handle_block_device_key(
             callbacks.open_path(dev.mountpoint)
             return True
         if dev.dev_type in ("part", "crypt", "lvm"):
-            res = storage.mount_device(dev.kname)
+            res = callbacks.perform_storage_action("mount", dev.kname)
             if res.success:
-                callbacks.show_status(strings.status.mount_success.format(target=res.message))
                 callbacks.open_path(res.message)
-            else:
-                callbacks.show_status(
-                    strings.status.action_failed.format(action=strings.modals.act_mount, reason=res.message),
-                    is_error=True,
-                )
-            callbacks.refresh_active(force_static=False)
             return True
         return False
 

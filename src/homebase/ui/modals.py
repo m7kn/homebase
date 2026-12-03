@@ -100,6 +100,7 @@ def build_action_menu_modal(
     strings: Strings,
     *,
     context_actions: list[tuple[str, str, Callable[[], None]]],
+    allow_power_off: bool = True,
     on_select_category: Callable[[int], None],
     on_toggle_hidden: Callable[[], None],
     on_refresh: Callable[[], None],
@@ -112,6 +113,8 @@ def build_action_menu_modal(
 
     if context_actions:
         for label, shortcut, cb in context_actions:
+            if not allow_power_off and shortcut == "P":
+                continue
             items.append(_ModalActionItem(label, shortcut, cb))
         items.append(urwid.Divider("─"))
 
