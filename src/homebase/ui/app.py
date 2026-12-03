@@ -1,0 +1,398 @@
+"""Main urwid application controller, focus management, timers, and screen suspension."""
+
+from collections.abc import Callable
+from typing import Any
+
+import urwid
+
+from homebase.config import AppConfig
+from homebase.core import actions, services
+from homebase.strings import get_strings
+from homebase.ui.footer import Footer
+from homebase.ui.modals import (
+    ModalDialog,
+    build_action_menu_modal,
+    build_help_modal,
+    build_unit_status_modal,
+    wrap_modal_overlay,
+)
+from homebase.ui.sidebar import (
+    COMPACT_THRESHOLD_COLS,
+    SIDEBAR_COMPACT_WIDTH,
+    SIDEBAR_FULL_WIDTH,
+    Sidebar,
+)
+from homebase.ui.theme import get_palette
+from homebase.ui.views import (
+    BaseView,
+    HardwareView,
+    NetworkView,
+    OverviewView,
+    PlacesView,
+    StorageView,
+    SystemView,
+    ViewCallbacks,
+)
+
+
+class _ResponsiveColumns(urwid.Columns):
+    """Columns container that updates sidebar width and notifies on focus switches."""
+
+    def __init__(
+        self,
+        widget_list: list[tuple[Any, ...]],
+        on_width_check: Callable[[int], None],
+        on_focus_change: Callable[[], None],
+    ) -> None:
+        self._on_width_check = on_width_check
+        self._on_focus_change = on_focus_change
+        super().__init__(widget_list)
+
+    def render(self, size: tuple[int, int], focus: bool = False) -> urwid.Canvas:
+        if size:
+            self._on_width_check(size[0])
+        return super().render(size, focus=focus)
+
+    def keypress(self, size: tuple[int, int], key: str) -> str | None:
+        prev_pos = self.focus_position
+        unhandled = super().keypress(size, key)
+        if self.focus_position != prev_pos:
+            self._on_focus_change()
+        return unhandled
+
+
+class HomebaseApp(ViewCallbacks):
+    """Top-level TUI application controller."""
+
+    def __init__(self, config: AppConfig, *, initial_category: int | None = None) -> None:
+        self.config = config
+        self.strings = get_strings(config.general.language)
+        self.show_system_mounts = config.general.show_system_mounts
+        self.loop: urwid.MainLoop | None = None
+        self._refresh_alarm: Any = None
+        self._active_category = max(
+            1,
+            min(6, initial_category if initial_category is not None else config.general.default_category),
+        )
+
+        self.sidebar = Sidebar(
+            self.strings,
+            initial_category=self._active_category,
+            on_select=self._on_category_selected,
+        )
+        self.footer = Footer(self.strings)
+        self.views: dict[int, BaseView] = self._create_views()
+        self._loaded_views: set[int] = set()
+
+        self._content_holder = urwid.WidgetPlaceholder(self.views[self._active_category])
+        self._columns = _ResponsiveColumns(
+            [
+                ("fixed", SIDEBAR_FULL_WIDTH, self.sidebar),
+                ("weight", 1, self._content_holder),
+            ],
+            on_width_check=self._apply_responsive_width,
+            on_focus_change=self._update_footer_hints,
+        )
+        self._frame = urwid.Frame(
+            body=urwid.AttrMap(self._columns, "body"),
+            footer=self.footer,
+        )
+        self._active_modal: ModalDialog | None = None
+        self._root_holder = urwid.WidgetPlaceholder(self._frame)
+        self.root_widget: urwid.Widget = self._root_holder
+
+        self._activate_category(self._active_category, refresh=True, force_static=True)
+        self._update_footer_hints()
+
+    def _create_views(self) -> dict[int, BaseView]:
+        return {
+            1: OverviewView(self.strings, self),
+            2: StorageView(self.strings, self),
+            3: HardwareView(self.strings, self),
+            4: NetworkView(self.strings, self),
+            5: SystemView(self.strings, self),
+            6: PlacesView(self.strings, self, custom_places=self.config.places),
+        }
+
+    @property
+    def active_view(self) -> BaseView:
+        return self.views[self._active_category]
+
+    def _apply_responsive_width(self, cols: int) -> None:
+        compact = cols < COMPACT_THRESHOLD_COLS
+        if self.sidebar.set_compact(compact):
+            width = SIDEBAR_COMPACT_WIDTH if compact else SIDEBAR_FULL_WIDTH
+            self._columns.contents[0] = (
+                self.sidebar,
+                self._columns.options("given", width),
+            )
+
+    def _on_category_selected(self, category_id: int) -> None:
+        self._activate_category(category_id, refresh=True, force_static=False)
+
+    def _activate_category(
+        self,
+        category_id: int,
+        *,
+        refresh: bool = True,
+        force_static: bool = False,
+    ) -> None:
+        self._active_category = max(1, min(6, category_id))
+        view = self.views[self._active_category]
+        self._content_holder.original_widget = view
+        if refresh:
+            is_first = self._active_category not in self._loaded_views
+            self._safe_refresh_view(view, force_static=force_static or is_first)
+            self._loaded_views.add(self._active_category)
+        self._update_footer_hints()
+
+    def _safe_refresh_view(self, view: BaseView, *, force_static: bool) -> None:
+        try:
+            view.refresh(
+                force_static=force_static,
+                show_system_mounts=self.show_system_mounts,
+            )
+        except Exception as exc:
+            self.show_status(
+                self.strings.status.action_failed.format(
+                    action=self.strings.modals.act_refresh,
+                    reason=str(exc),
+                ),
+                is_error=True,
+            )
+
+    def _update_footer_hints(self) -> None:
+        f = self.strings.footer
+        if self._columns.focus_position == 0:
+            self.footer.set_hints(f.menu_hints)
+            return
+
+        hint_kind = self.active_view.get_focused_hint_kind()
+        hint_map = {
+            "partition_unmounted": f.partition_unmounted_hints,
+            "partition_mounted": f.partition_mounted_hints,
+            "place": f.place_hints,
+            "network_share": f.network_share_hints,
+            "service": f.service_hints,
+        }
+        self.footer.set_hints(hint_map.get(hint_kind, f.menu_hints))
+
+    # --- ViewCallbacks ---
+
+    def show_status(self, message: str, *, is_error: bool = False) -> None:
+        self.footer.show_status(message, is_error=is_error, loop=self.loop)
+
+    def copy_text(self, value: str) -> None:
+        res = actions.copy_to_clipboard(value)
+        if res.success:
+            self.show_status(self.strings.status.copied.format(value=value))
+        else:
+            self.show_status(
+                self.strings.status.action_failed.format(
+                    action=self.strings.modals.act_copy_value,
+                    reason=res.message,
+                ),
+                is_error=True,
+            )
+
+    def open_path(self, path: str) -> None:
+        self._run_suspended(
+            lambda: actions.launch_file_manager(path, self.config),
+            action_label=self.strings.modals.act_open_fm,
+        )
+
+    def open_shell(self, path: str) -> None:
+        self._run_suspended(
+            lambda: actions.launch_shell(path, self.config),
+            action_label=self.strings.modals.act_open_shell,
+        )
+
+    def _run_suspended(self, runner_fn: Callable[[], Any], *, action_label: str) -> None:
+        if self.loop is None:
+            return
+        self.loop.screen.stop()
+        try:
+            res = runner_fn()
+        finally:
+            self.loop.screen.start()
+        self.refresh_active(force_static=True)
+        self.loop.draw_screen()
+        if hasattr(res, "success") and not res.success:
+            self.show_status(
+                self.strings.status.action_failed.format(
+                    action=action_label,
+                    reason=res.message,
+                ),
+                is_error=True,
+            )
+
+    def refresh_active(self, *, force_static: bool = False) -> None:
+        self._safe_refresh_view(self.active_view, force_static=force_static)
+        self._loaded_views.add(self._active_category)
+        self._update_footer_hints()
+
+    # --- Modals ---
+
+    def _show_modal(self, dialog: ModalDialog) -> None:
+        self._active_modal = dialog
+        self._root_holder.original_widget = wrap_modal_overlay(dialog, self._frame)
+
+    def close_modal(self) -> None:
+        self._active_modal = None
+        self._root_holder.original_widget = self._frame
+        self._update_footer_hints()
+
+    def open_action_menu(self) -> None:
+        ctx_actions = self.active_view.get_context_actions() if self._columns.focus_position == 1 else []
+        dialog = build_action_menu_modal(
+            self.strings,
+            context_actions=ctx_actions,
+            on_select_category=lambda cid: self.sidebar.select_category(cid, notify=True),
+            on_toggle_hidden=self._toggle_system_mounts,
+            on_refresh=self._manual_refresh,
+            on_open_help=self.open_help_modal,
+            on_quit=self._quit_app,
+            on_close=self.close_modal,
+        )
+        self._show_modal(dialog)
+
+    def open_help_modal(self) -> None:
+        diag = actions.get_tool_diagnostics(self.config)
+        dialog = build_help_modal(
+            self.strings,
+            diag,
+            on_close=self.close_modal,
+        )
+        self._show_modal(dialog)
+
+    def open_unit_modal(self, unit_name: str) -> None:
+        status_text = services.get_unit_status(unit_name)
+        dialog = build_unit_status_modal(
+            self.strings,
+            unit_name,
+            status_text,
+            on_close=self.close_modal,
+        )
+        self._show_modal(dialog)
+
+    def on_view_focus_changed(self) -> None:
+        self._update_footer_hints()
+
+    # --- Input & Event Loop ---
+
+    def _quit_app(self) -> None:
+        raise urwid.ExitMainLoop()
+
+    def _manual_refresh(self) -> None:
+        self.refresh_active(force_static=True)
+        self.show_status(self.strings.common.refreshed)
+
+    def _toggle_system_mounts(self) -> None:
+        self.show_system_mounts = not self.show_system_mounts
+        self.refresh_active(force_static=False)
+        msg = (
+            self.strings.common.system_mounts_shown
+            if self.show_system_mounts
+            else self.strings.common.system_mounts_hidden
+        )
+        self.show_status(msg)
+
+    def focus_content(self) -> None:
+        self._columns.focus_position = 1
+        self._update_footer_hints()
+
+    def focus_sidebar(self) -> None:
+        self._columns.focus_position = 0
+        self._update_footer_hints()
+
+    def handle_unhandled_input(self, key: str) -> bool | None:
+        if key == "window resize":
+            if self.loop is not None:
+                cols, _ = self.loop.screen.get_cols_rows()
+                self._apply_responsive_width(cols)
+            return True
+
+        if self._active_modal is not None:
+            return None
+
+        if key in ("q", "ctrl c"):
+            self._quit_app()
+
+        if key in ("f10", " ", ":"):
+            self.open_action_menu()
+            return True
+
+        if key in ("?", "f1"):
+            self.open_help_modal()
+            return True
+
+        if key in ("1", "2", "3", "4", "5", "6"):
+            self.sidebar.select_category(int(key), notify=True)
+            return True
+
+        if key in ("tab", "right", "l") and self._columns.focus_position == 0:
+            self.focus_content()
+            return True
+
+        if key in ("shift tab", "left", "h", "esc") and self._columns.focus_position == 1:
+            self.focus_sidebar()
+            return True
+
+        if key == "enter" and self._columns.focus_position == 0:
+            self.focus_content()
+            return True
+
+        if key in ("r", "f5"):
+            self._manual_refresh()
+            return True
+
+        if key == ".":
+            self._toggle_system_mounts()
+            return True
+
+        if self._columns.focus_position == 1:
+            if self.active_view.handle_key(key):
+                return True
+
+        return None
+
+    def _schedule_refresh(self) -> None:
+        interval = self.config.general.refresh_interval
+        if self.loop is None or interval <= 0:
+            return
+        self._refresh_alarm = self.loop.set_alarm_in(interval, self._on_refresh_timer)
+
+    def _on_refresh_timer(self, _loop: urwid.MainLoop, _user_data: Any) -> None:
+        self.refresh_active(force_static=False)
+        self._schedule_refresh()
+
+    def run(self) -> int:
+        """Start the urwid MainLoop and return process exit code."""
+        palette = get_palette(self.config.general.theme)
+        self.loop = urwid.MainLoop(
+            self.root_widget,
+            palette=palette,
+            unhandled_input=self.handle_unhandled_input,
+        )
+        cols, _ = self.loop.screen.get_cols_rows()
+        self._apply_responsive_width(cols)
+        self._schedule_refresh()
+
+        try:
+            self.loop.run()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if self._refresh_alarm is not None:
+                try:
+                    self.loop.remove_alarm(self._refresh_alarm)
+                except Exception:
+                    pass
+                self._refresh_alarm = None
+        return 0
+
+
+def run_app(config: AppConfig, *, initial_category: int | None = None) -> int:
+    """Create and run the homebase urwid TUI application."""
+    app = HomebaseApp(config, initial_category=initial_category)
+    return app.run()

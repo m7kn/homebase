@@ -1,0 +1,164 @@
+"""Storage view (category 2): Hierarchical block devices, SMART, and udisksctl actions."""
+
+from collections.abc import Callable
+
+import urwid
+
+from homebase.core import storage
+from homebase.models import BlockDevice, StorageData
+from homebase.strings import Strings
+from homebase.ui.views.base import (
+    BaseView,
+    ViewCallbacks,
+    get_block_device_actions,
+    handle_block_device_key,
+)
+from homebase.ui.widgets import Card, SelectableRow, UsageBar, format_bytes
+
+
+class StorageView(BaseView):
+    """Block device tree and unmounted volume manager."""
+
+    def __init__(self, strings: Strings, callbacks: ViewCallbacks) -> None:
+        super().__init__(strings, callbacks)
+        self._data: StorageData | None = None
+
+    def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
+        self._data = storage.get_storage_data(
+            show_system_mounts=show_system_mounts,
+            force_smart=force_static,
+        )
+        self._rebuild()
+
+    def _make_header_row(self) -> urwid.Widget:
+        st = self._strings.storage
+        return urwid.Columns(
+            [
+                ("weight", 2, urwid.Text(("header", st.col_device), wrap="clip")),
+                ("weight", 1, urwid.Text(("header", st.col_label), wrap="clip")),
+                ("fixed", 8, urwid.Text(("header", st.col_fstype), wrap="clip")),
+                ("fixed", 10, urwid.Text(("header", st.col_size), align="right", wrap="clip")),
+                ("fixed", 10, urwid.Text(("header", st.col_free), align="right", wrap="clip")),
+                ("weight", 2, urwid.Text(("header", st.col_usage), wrap="clip")),
+                ("weight", 2, urwid.Text(("header", st.col_mountpoint), wrap="clip")),
+                ("fixed", 7, urwid.Text(("header", st.col_smart), align="right", wrap="clip")),
+            ],
+            dividechars=1,
+        )
+
+    def _make_device_row(
+        self,
+        dev: BlockDevice,
+        *,
+        prefix: str = "",
+    ) -> SelectableRow:
+        st = self._strings.storage
+        is_mounted = dev.mountpoint is not None
+        hint_kind = "partition_mounted" if is_mounted else "partition_unmounted"
+
+        dev_title = f"{prefix}{dev.name}"
+        if dev.dev_type == "disk":
+            meta_parts = [p for p in (dev.transport, dev.model) if p]
+            if meta_parts:
+                dev_title = f"{dev_title} ({', '.join(meta_parts)})"
+
+        label_str = dev.label or "—"
+        fs_str = dev.fstype or "—"
+        size_str = format_bytes(dev.size_bytes)
+        free_str = format_bytes(dev.avail_bytes) if dev.avail_bytes is not None else "—"
+
+        if dev.use_percent is not None:
+            usage_w: urwid.Widget = urwid.Columns(
+                [
+                    ("weight", 1, UsageBar(dev.use_percent)),
+                    ("fixed", 6, urwid.Text(f" {dev.use_percent:4.0f}%")),
+                ]
+            )
+        elif dev.dev_type == "disk":
+            usage_w = urwid.Text(("muted", dev.dev_type), wrap="clip")
+        else:
+            usage_w = urwid.Text(("muted", "—"))
+
+        mp_str = dev.mountpoint or "—"
+        smart_str = dev.smart_status if dev.smart_status != "N/A" else st.smart_unavailable
+        if dev.smart_status == "PASSED":
+            smart_attr = "ok"
+        elif dev.smart_status == "FAILED":
+            smart_attr = "error"
+        else:
+            smart_attr = "muted"
+
+        cols = urwid.Columns(
+            [
+                ("weight", 2, urwid.Text(dev_title, wrap="clip")),
+                ("weight", 1, urwid.Text(label_str, wrap="clip")),
+                ("fixed", 8, urwid.Text(fs_str, wrap="clip")),
+                ("fixed", 10, urwid.Text(size_str, align="right", wrap="clip")),
+                ("fixed", 10, urwid.Text(free_str, align="right", wrap="clip")),
+                ("weight", 2, usage_w),
+                ("weight", 2, urwid.Text(mp_str, wrap="clip")),
+                ("fixed", 7, urwid.Text((smart_attr, smart_str), align="right", wrap="clip")),
+            ],
+            dividechars=1,
+        )
+        return SelectableRow(cols, payload=dev, hint_kind=hint_kind)
+
+    def _append_tree_rows(
+        self,
+        devices: tuple[BlockDevice, ...],
+        out: list[urwid.Widget],
+        *,
+        indent: str = "",
+    ) -> None:
+        total = len(devices)
+        for idx, dev in enumerate(devices):
+            is_last = idx == total - 1
+            if indent == "" and dev.dev_type == "disk":
+                prefix = ""
+                child_indent = ""
+            else:
+                branch = "└─ " if is_last else "├─ "
+                prefix = f"{indent}{branch}"
+                child_indent = f"{indent}{'   ' if is_last else '│  '}"
+
+            out.append(self._make_device_row(dev, prefix=prefix))
+            if dev.children:
+                self._append_tree_rows(dev.children, out, indent=child_indent)
+
+    def _rebuild(self) -> None:
+        s = self._strings
+        if self._data is None:
+            self._replace_items([])
+            return
+
+        tree_widgets: list[urwid.Widget] = [self._make_header_row()]
+        if self._data.devices:
+            self._append_tree_rows(self._data.devices, tree_widgets)
+        else:
+            tree_widgets.append(urwid.Text(("muted", s.common.no_data)))
+
+        unmounted_widgets: list[urwid.Widget] = []
+        if self._data.unmounted_partitions:
+            unmounted_widgets.append(self._make_header_row())
+            for part in self._data.unmounted_partitions:
+                unmounted_widgets.append(self._make_device_row(part))
+        else:
+            unmounted_widgets.append(urwid.Text(("muted", s.storage.no_unmounted_drives)))
+
+        cards: list[urwid.Widget] = [
+            Card(s.storage.mounted_section_title, tree_widgets),
+            Card(s.storage.unmounted_section_title, unmounted_widgets),
+        ]
+        self._replace_items(cards)
+
+    def handle_key(self, key: str) -> bool:
+        row = self.get_focused_row()
+        if row is not None and isinstance(row.payload, BlockDevice):
+            return handle_block_device_key(row.payload, key, self._callbacks, self._strings)
+        return False
+
+    def get_context_actions(self) -> list[tuple[str, str, Callable[[], None]]]:
+        row = self.get_focused_row()
+        if row is not None and isinstance(row.payload, BlockDevice):
+            return get_block_device_actions(row.payload, self._callbacks, self._strings)
+        return []

@@ -1,0 +1,138 @@
+"""Reusable urwid widgets and formatting helpers for homebase."""
+
+from typing import Any
+
+import urwid
+
+
+def format_bytes(num_bytes: int | None) -> str:
+    """Format byte counts into binary IEC units (GiB, TiB, etc.)."""
+    if num_bytes is None:
+        return "N/A"
+    value = float(max(0, num_bytes))
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB"):
+        if value < 1024.0 or unit == "PiB":
+            if unit == "B":
+                return f"{int(value)} B"
+            return f"{value:.1f} {unit}"
+        value /= 1024.0
+    return f"{num_bytes} B"
+
+
+def format_uptime(seconds: int) -> str:
+    """Format uptime seconds into compact human-readable duration."""
+    secs = max(0, int(seconds))
+    days, rem = divmod(secs, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, secs = divmod(rem, 60)
+    parts: list[str] = []
+    if days > 0:
+        parts.append(f"{days}d")
+    if hours > 0 or days > 0:
+        parts.append(f"{hours}h")
+    parts.append(f"{minutes}m")
+    if days == 0 and hours == 0:
+        parts.append(f"{secs}s")
+    return " ".join(parts)
+
+
+class Card(urwid.WidgetWrap):
+    """Framed section container using urwid.LineBox with themed title and border."""
+
+    def __init__(self, title: str, widgets: list[urwid.Widget]) -> None:
+        self.pile = urwid.Pile(widgets if widgets else [urwid.Text("")])
+        padded = urwid.Padding(self.pile, left=1, right=1)
+        box = urwid.LineBox(
+            urwid.AttrMap(padded, "body"),
+            title=f" {title} ",
+            title_align="left",
+            title_attr="card_title",
+        )
+        super().__init__(urwid.AttrMap(box, "card_border"))
+
+
+class KeyValueRow(urwid.WidgetWrap):
+    """Aligned key-value display row."""
+
+    def __init__(
+        self,
+        label: str,
+        value: str,
+        *,
+        label_width: int = 16,
+        value_attr: str = "value",
+    ) -> None:
+        cols = urwid.Columns(
+            [
+                ("fixed", label_width, urwid.Text(("key", label))),
+                ("weight", 1, urwid.Text((value_attr, value))),
+            ],
+            dividechars=1,
+        )
+        super().__init__(cols)
+
+
+class UsageBar(urwid.WidgetWrap):
+    """Color-coded urwid.ProgressBar wrapper for disk, CPU, memory, and VRAM."""
+
+    def __init__(self, percent: float | None, *, width: int | None = None) -> None:
+        pct = max(0.0, min(100.0, float(percent))) if percent is not None else 0.0
+        if pct >= 90.0:
+            complete_attr = "bar_crit"
+        elif pct >= 75.0:
+            complete_attr = "bar_warn"
+        else:
+            complete_attr = "bar_complete"
+
+        bar = urwid.ProgressBar(
+            normal="bar_normal",
+            complete=complete_attr,
+            current=int(round(pct)),
+            done=100,
+        )
+        widget: urwid.Widget = bar
+        if width is not None:
+            widget = urwid.Padding(widget, width=width)
+        super().__init__(widget)
+
+
+class SelectableRow(urwid.WidgetWrap):
+    """Focusable row widget carrying typed item payload and contextual footer hint key."""
+
+    def __init__(
+        self,
+        inner: urwid.Widget,
+        *,
+        payload: Any = None,
+        hint_kind: str = "none",
+    ) -> None:
+        self.payload = payload
+        self.hint_kind = hint_kind
+        super().__init__(urwid.AttrMap(inner, "row_normal", "row_focus"))
+
+    def selectable(self) -> bool:
+        return True
+
+    def get_cursor_coords(self, size: tuple[int, ...] | tuple[()]) -> tuple[int, int]:
+        return (0, 0)
+
+    def render(self, size: tuple[int, ...] | tuple[()], focus: bool = False) -> urwid.Canvas:
+        canvas = super().render(size, focus=focus)
+        if focus:
+            canvas = urwid.CompositeCanvas(canvas)
+            canvas.cursor = (0, 0)
+        return canvas
+
+    def keypress(self, size: tuple[int, ...] | tuple[()], key: str) -> str | None:
+        return key
+
+
+class VimListBox(urwid.ListBox):
+    """ListBox supporting j/k movement alongside Up/Down arrow keys."""
+
+    def keypress(self, size: tuple[int, int], key: str) -> str | None:
+        if key == "j":
+            return super().keypress(size, "down")
+        if key == "k":
+            return super().keypress(size, "up")
+        return super().keypress(size, key)

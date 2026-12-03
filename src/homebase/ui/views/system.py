@@ -1,0 +1,135 @@
+"""System view (category 5): Environment variables and systemd service health."""
+
+from collections.abc import Callable
+
+import urwid
+
+from homebase.core import services
+from homebase.models import SystemData, SystemdUnit
+from homebase.strings import Strings
+from homebase.ui.views.base import BaseView, ViewCallbacks
+from homebase.ui.widgets import Card, KeyValueRow, SelectableRow
+
+
+class SystemView(BaseView):
+    """Environment configuration and systemd failed unit inspector."""
+
+    def __init__(self, strings: Strings, callbacks: ViewCallbacks) -> None:
+        super().__init__(strings, callbacks)
+        self._data: SystemData | None = None
+
+    def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
+        self._data = services.get_system_data()
+        self._rebuild()
+
+    def _build_env_card(self, data: SystemData) -> Card:
+        s = self._strings
+        env_items = [
+            (s.common.desktop_label, data.desktop),
+            (s.overview.session_label, data.session_type),
+            (s.common.shell_label, data.shell),
+            (s.common.editor_label, data.editor),
+            (s.common.terminal_label, data.terminal),
+            (s.common.python_label, data.python_version),
+            (s.common.path_label, ":".join(data.path_entries)),
+        ]
+        widgets: list[urwid.Widget] = [
+            SelectableRow(KeyValueRow(label, val), payload=val, hint_kind="none")
+            for label, val in env_items
+        ]
+        return Card(s.system.env_card_title, widgets)
+
+    def _build_systemd_card(self, data: SystemData) -> Card:
+        s = self._strings
+        state = data.system_state
+        if state == "running":
+            attr = "ok"
+        elif state in ("degraded", "starting", "stopping"):
+            attr = "warn"
+        elif state in ("offline", "unavailable"):
+            attr = "muted"
+        else:
+            attr = "error"
+
+        widgets: list[urwid.Widget] = [
+            KeyValueRow(s.common.systemd_state_label, state, value_attr=attr),
+        ]
+        return Card(s.system.systemd_card_title, widgets)
+
+    def _build_failed_units_card(self, data: SystemData) -> Card:
+        s = self._strings
+        widgets: list[urwid.Widget] = []
+        if not data.failed_units:
+            widgets.append(urwid.Text(("ok", s.system.no_failed_units)))
+            return Card(s.system.failed_units_title, widgets)
+
+        widgets.append(
+            urwid.Columns(
+                [
+                    ("weight", 2, urwid.Text(("header", s.common.col_unit), wrap="clip")),
+                    ("fixed", 18, urwid.Text(("header", s.common.col_status), wrap="clip")),
+                    ("weight", 3, urwid.Text(("header", s.common.col_source), wrap="clip")),
+                ],
+                dividechars=1,
+            )
+        )
+        for unit in data.failed_units:
+            state_str = f"{unit.active_state}/{unit.sub_state}"
+            row = urwid.Columns(
+                [
+                    ("weight", 2, urwid.Text(("error", unit.name), wrap="clip")),
+                    ("fixed", 18, urwid.Text(("warn", state_str), wrap="clip")),
+                    ("weight", 3, urwid.Text(unit.description, wrap="clip")),
+                ],
+                dividechars=1,
+            )
+            widgets.append(SelectableRow(row, payload=unit, hint_kind="service"))
+        return Card(s.system.failed_units_title, widgets)
+
+    def _rebuild(self) -> None:
+        if self._data is None:
+            self._replace_items([])
+            return
+        cards: list[urwid.Widget] = [
+            self._build_env_card(self._data),
+            self._build_systemd_card(self._data),
+            self._build_failed_units_card(self._data),
+        ]
+        self._replace_items(cards)
+
+    def handle_key(self, key: str) -> bool:
+        row = self.get_focused_row()
+        if row is None:
+            return False
+        if isinstance(row.payload, SystemdUnit):
+            if key in ("enter", "o"):
+                self._callbacks.open_unit_modal(row.payload.name)
+                return True
+            if key == "c":
+                self._callbacks.copy_text(row.payload.name)
+                return True
+            return False
+        if isinstance(row.payload, str) and key == "c":
+            self._callbacks.copy_text(row.payload)
+            return True
+        return False
+
+    def get_context_actions(self) -> list[tuple[str, str, Callable[[], None]]]:
+        row = self.get_focused_row()
+        if row is None:
+            return []
+        s = self._strings
+        if isinstance(row.payload, SystemdUnit):
+            unit = row.payload
+            return [
+                (
+                    s.modals.unit_status_title.format(unit=unit.name),
+                    "Enter",
+                    lambda: self._callbacks.open_unit_modal(unit.name),
+                ),
+                (s.common.act_copy_unit, "c", lambda: self._callbacks.copy_text(unit.name)),
+            ]
+        if isinstance(row.payload, str) and row.payload:
+            val = row.payload
+            return [(s.modals.act_copy_value, "c", lambda: self._callbacks.copy_text(val))]
+        return []
