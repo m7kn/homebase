@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 import math
 import os
 from pathlib import Path
+import shutil
 import tomllib
 
 VALID_VIEWS = (
@@ -39,6 +40,19 @@ _THEME_OVERRIDE_KEYS = (
     "muted",
     "selected_bg",
     "selected_fg",
+)
+
+TERMINAL_FILE_MANAGERS = ("yazi", "ranger", "lf", "nnn", "mc", "vifm")
+GRAPHICAL_FILE_MANAGERS = (
+    "strata",
+    "dolphin",
+    "thunar",
+    "nautilus",
+    "nemo",
+    "pcmanfm-qt",
+    "pcmanfm",
+    "caja",
+    "krusader",
 )
 
 
@@ -174,6 +188,21 @@ def resolve_config_path(explicit: str | Path | None = None) -> Path:
     if xdg_home:
         return Path(xdg_home).expanduser() / "homebase" / "config.toml"
     return Path.home() / ".config" / "homebase" / "config.toml"
+
+
+def detect_default_file_manager() -> tuple[str, bool]:
+    """Detect an installed file manager, preferring terminal ones.
+
+    Returns ``(command, is_terminal)``. When nothing is found, returns
+    ``("", False)`` so callers fall back to ``xdg-open``.
+    """
+    for name in TERMINAL_FILE_MANAGERS:
+        if shutil.which(name):
+            return name, True
+    for name in GRAPHICAL_FILE_MANAGERS:
+        if shutil.which(name):
+            return name, False
+    return "", False
 
 
 def view_id_for_name(name: str) -> int:
@@ -617,7 +646,8 @@ def _summarize_warnings(warnings: list[str], *, shown: int = 2, limit: int = 240
 
 def render_default_config() -> str:
     """Return a fully commented default ``config.toml`` template."""
-    return """# homebase configuration
+    file_manager, file_manager_terminal = detect_default_file_manager()
+    return f"""# homebase configuration
 # Location: ~/.config/homebase/config.toml
 # Regenerate with: homebase --print-config > config.toml
 # Every key is optional; omitted keys keep the defaults shown here.
@@ -670,10 +700,10 @@ protected_mountpoints = ["/", "/boot", "/efi", "/home"]
 usage_warn = 75.0
 usage_crit = 90.0
 # Empty = xdg-open; otherwise a command, e.g. "thunar" or "dolphin"
-file_manager = ""
+file_manager = "{file_manager}"
 # false = graphical file manager (launched silently in the background)
 # true = terminal file manager (yazi, ranger, lf, mc, nnn) run in this terminal
-file_manager_terminal = false
+file_manager_terminal = {"true" if file_manager_terminal else "false"}
 
 [network]
 hide_loopback = false
@@ -706,3 +736,17 @@ hide_missing = false
 # name = "Notes"
 # path = "~/Documents/notes"
 """
+
+
+def write_default_config(path: Path, force: bool = False) -> bool:
+    """Write the generated default config to ``path``.
+
+    Creates parent directories as needed. Returns ``True`` when the file was
+    written, ``False`` when it already exists and ``force`` is not set.
+    Raises :class:`OSError` when the file cannot be written.
+    """
+    if path.is_file() and not force:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_default_config(), encoding="utf-8")
+    return True

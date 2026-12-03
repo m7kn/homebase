@@ -1,16 +1,20 @@
 """CLI entry point for homebase."""
 
 import argparse
+from dataclasses import replace
 from importlib.metadata import PackageNotFoundError, version as package_version
 from pathlib import Path
 import sys
 
 from homebase.config import (
     AppConfig,
+    StorageConfig,
+    detect_default_file_manager,
     load_config,
     render_default_config,
     resolve_config_path,
     view_id_for_name,
+    write_default_config,
 )
 from homebase.core import (
     actions,
@@ -177,13 +181,25 @@ def _init_config(path: Path, *, force: bool) -> int:
         )
         return 1
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_default_config(), encoding="utf-8")
+        write_default_config(path, force=force)
     except OSError as exc:
         print(f"Failed to write config: {exc}", file=sys.stderr)
         return 1
     print(f"Wrote default configuration to {path}")
     return 0
+
+
+def _detected_default_config() -> AppConfig:
+    """Build an in-memory config from detected defaults without any file."""
+    file_manager, file_manager_terminal = detect_default_file_manager()
+    return replace(
+        AppConfig(),
+        storage=replace(
+            StorageConfig(),
+            file_manager=file_manager,
+            file_manager_terminal=file_manager_terminal,
+        ),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -243,7 +259,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.init_config:
         return _init_config(resolve_config_path(args.config), force=args.force)
 
-    config, warning = load_config(args.config)
+    config_path = resolve_config_path(args.config)
+    if not config_path.is_file():
+        try:
+            write_default_config(config_path)
+        except OSError as exc:
+            config = _detected_default_config()
+            warning = f"could not create {config_path}: {exc}"
+        else:
+            config, warning = load_config(args.config)
+    else:
+        config, warning = load_config(args.config)
     runner.set_default_timeout(config.general.command_timeout)
 
     if warning:

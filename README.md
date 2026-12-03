@@ -66,9 +66,19 @@ PYTHONPATH=src python3 -m homebase
 
 ## Configuration (`~/.config/homebase/config.toml`)
 
-Configuration is optional and fully typed. If the file is missing, unreadable, or
-malformed, `homebase` starts with safe defaults and shows a short warning in the
-footer. Partial files are supported: any omitted key keeps its default.
+Configuration is optional and fully typed. On the first start, if the resolved
+config file does not exist yet, `homebase` automatically writes a commented
+default `config.toml` and loads it. If that file cannot be created (for example
+due to permissions), `homebase` still starts with the detected defaults and
+shows a short warning in the footer. If an existing file is unreadable or
+malformed, `homebase` starts with safe defaults and shows a short warning.
+Partial files are supported: any omitted key keeps its default.
+
+The generated `[storage]` section is populated with an automatically detected
+file manager: terminal file managers (`yazi`, `ranger`, `lf`, `nnn`, `mc`,
+`vifm`) are preferred, then graphical ones (`strata`, `dolphin`, `thunar`,
+`nautilus`, `nemo`, `pcmanfm-qt`, `pcmanfm`, `caja`, `krusader`). When none is
+found, `file_manager` stays empty and `xdg-open` is used.
 
 ### Config path resolution
 
@@ -79,6 +89,7 @@ footer. Partial files are supported: any omitted key keeps its default.
 
 ### CLI helpers
 
+- First start – automatically writes the default template to the resolved config path if it does not exist
 - `--init-config` – write the commented default template (refuses to overwrite unless `--force` is passed)
 - `--print-config` – print the default template to stdout and exit
 - `--config PATH` – load a specific config file
@@ -90,7 +101,7 @@ footer. Partial files are supported: any omitted key keeps its default.
 - `[ui]` – `sidebar_width`, `show_footer_hints`
 - `[theme]` – `preset` (`dark` / `solarized` / `light`) plus optional `border`, `accent`, `ok`, `warn`, `err`, `muted`, `selected_bg`, `selected_fg` overrides
 - `[compute]` – `unit_system` (`binary` GiB/MiB or `decimal` GB/MB), `temp_unit` (`celsius` / `fahrenheit`), and `cpu_*`, `ram_*`, `temp_*` warn/crit thresholds
-- `[storage]` – loop/zram hiding, `excluded_fstypes`, `excluded_mountpoints`, `protected_mountpoints`, `usage_warn` / `usage_crit`, `file_manager` (empty = `xdg-open`, e.g. `"thunar"`), and `file_manager_terminal` (`false` = graphical, launched silently in the background; `true` = terminal file manager such as `yazi`, `ranger`, `lf`, `mc`, `nnn`, run in the current terminal)
+- `[storage]` – loop/zram hiding, `excluded_fstypes`, `excluded_mountpoints`, `protected_mountpoints`, `usage_warn` / `usage_crit`, `file_manager` (empty = `xdg-open`, otherwise auto-detected terminal or graphical manager, e.g. `"thunar"`), and `file_manager_terminal` (`false` = graphical, launched silently in the background; `true` = terminal file manager such as `yazi`, `ranger`, `lf`, `mc`, `nnn`, `vifm`, run in the current terminal)
 - `[network]` – `hide_loopback`, `hide_virtual` (`veth*`, `docker*`, `virbr*`, `br-*`)
 - `[services]` – `show_running`, `pinned_units`, `ignored_failed_units`
 - `[environment]` – `extra_key_variables`, `mask_sensitive`, `sensitive_patterns`, `unmasked_whitelist`
@@ -160,8 +171,9 @@ hide_missing = false
 # path = "~/projects"
 ```
 
-Generate the full commented template with `homebase --print-config` or create a
-starter file with `homebase --init-config`.
+On first start `homebase` writes this template automatically (with the detected
+file manager filled in). You can also generate the full commented template with
+`homebase --print-config` or create a starter file with `homebase --init-config`.
 
 ## Building a Standalone Binary with Nuitka
 
