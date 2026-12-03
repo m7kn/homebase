@@ -28,12 +28,14 @@ from homebase.ui.theme import get_palette
 from homebase.ui.widgets import normalize_shortcut
 from homebase.ui.views import (
     BaseView,
-    HardwareView,
+    ComputeView,
+    DevicesView,
+    EnvironmentView,
     NetworkView,
     OverviewView,
     PlacesView,
+    ServicesView,
     StorageView,
-    SystemView,
     ViewCallbacks,
 )
 
@@ -81,7 +83,7 @@ class HomebaseApp(ViewCallbacks):
         self._refresh_alarm: Any = None
         self._active_category = max(
             1,
-            min(6, initial_category if initial_category is not None else config.general.default_category),
+            min(8, initial_category if initial_category is not None else config.general.default_category),
         )
 
         self.sidebar = Sidebar(
@@ -116,11 +118,13 @@ class HomebaseApp(ViewCallbacks):
     def _create_views(self) -> dict[int, BaseView]:
         return {
             1: OverviewView(self.strings, self),
-            2: StorageView(self.strings, self),
-            3: HardwareView(self.strings, self),
+            2: ComputeView(self.strings, self),
+            3: StorageView(self.strings, self),
             4: NetworkView(self.strings, self),
-            5: SystemView(self.strings, self),
-            6: PlacesView(self.strings, self, custom_places=self.config.places),
+            5: DevicesView(self.strings, self),
+            6: ServicesView(self.strings, self),
+            7: EnvironmentView(self.strings, self),
+            8: PlacesView(self.strings, self, custom_places=self.config.places),
         }
 
     @property
@@ -146,7 +150,7 @@ class HomebaseApp(ViewCallbacks):
         refresh: bool = True,
         force_static: bool = False,
     ) -> None:
-        self._active_category = max(1, min(6, category_id))
+        self._active_category = max(1, min(8, category_id))
         view = self.views[self._active_category]
         self._content_holder.original_widget = view
         if refresh:
@@ -331,6 +335,7 @@ class HomebaseApp(ViewCallbacks):
             self.strings,
             diag,
             on_close=self.close_modal,
+            on_category=lambda cid: self.sidebar.select_category(cid, notify=True),
         )
         self._show_modal(dialog)
 
@@ -396,7 +401,7 @@ class HomebaseApp(ViewCallbacks):
             self.open_help_modal()
             return True
 
-        if key in ("1", "2", "3", "4", "5", "6"):
+        if key in ("1", "2", "3", "4", "5", "6", "7", "8"):
             self.sidebar.select_category(int(key), notify=True)
             return True
 

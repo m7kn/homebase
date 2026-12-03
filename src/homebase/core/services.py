@@ -1,10 +1,7 @@
-"""Environment variables and systemd service health collector."""
-
-import os
-import sys
+"""Systemd service state and unit health collector."""
 
 from homebase.core.runner import run_command, run_json
-from homebase.models import SystemData, SystemdUnit
+from homebase.models import ServicesInfo, SystemdUnit
 
 
 def _get_systemd_state() -> str:
@@ -96,19 +93,9 @@ def _get_running_services() -> tuple[SystemdUnit, ...]:
     return tuple(sorted(_query_units("running", unit_type="service"), key=lambda u: u.name))
 
 
-def get_system_data() -> SystemData:
-    """Collect desktop environment, tooling variables, and systemd unit health."""
-    path_raw = os.environ.get("PATH", "")
-    path_entries = tuple(p for p in path_raw.split(os.pathsep) if p)
-
-    return SystemData(
-        desktop=os.environ.get("XDG_CURRENT_DESKTOP") or os.environ.get("DESKTOP_SESSION") or "unknown",
-        session_type=os.environ.get("XDG_SESSION_TYPE") or "tty",
-        shell=os.environ.get("SHELL") or "/bin/bash",
-        editor=os.environ.get("EDITOR") or os.environ.get("VISUAL") or "none",
-        terminal=os.environ.get("TERMINAL") or os.environ.get("TERM") or "unknown",
-        python_version=sys.version.split()[0],
-        path_entries=path_entries,
+def get_services_data() -> ServicesInfo:
+    """Collect systemd state, failed units, and running services."""
+    return ServicesInfo(
         system_state=_get_systemd_state(),
         failed_units=_get_failed_units(),
         running_services=_get_running_services(),

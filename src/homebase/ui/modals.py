@@ -54,10 +54,12 @@ class ModalDialog(urwid.WidgetWrap):
         on_close: Callable[[], None],
         close_keys: tuple[str, ...] = ("esc",),
         on_activate: Callable[[urwid.Widget | None], None] | None = None,
+        on_category: Callable[[int], None] | None = None,
     ) -> None:
         self._on_close = on_close
         self._close_keys = frozenset(close_keys)
         self._on_activate = on_activate
+        self._on_category = on_category
         self._body = body
         self.width = width
         self.desired_rows = desired_rows
@@ -84,6 +86,10 @@ class ModalDialog(urwid.WidgetWrap):
             return key
         if key in self._close_keys or normalize_shortcut(key) in self._close_keys:
             self._on_close()
+            return None
+        if self._on_category is not None and key in {str(i) for i in range(1, 9)}:
+            self._on_close()
+            self._on_category(int(key))
             return None
         if key == "enter" and self._on_activate is not None:
             focused = None
@@ -122,11 +128,13 @@ def build_action_menu_modal(
     sb = strings.sidebar
     cat_entries = [
         (1, sb.overview),
-        (2, sb.storage),
-        (3, sb.hardware),
+        (2, sb.compute),
+        (3, sb.storage),
         (4, sb.network),
-        (5, sb.system),
-        (6, sb.places),
+        (5, sb.devices),
+        (6, sb.services),
+        (7, sb.environment),
+        (8, sb.places),
     ]
     for cid, label in cat_entries:
         items.append(
@@ -156,6 +164,7 @@ def build_action_menu_modal(
         on_close=on_close,
         close_keys=("esc", "f10", " ", ":"),
         on_activate=_activate,
+        on_category=on_select_category,
     )
 
 
@@ -164,6 +173,7 @@ def build_help_modal(
     diagnostics: dict[str, str],
     *,
     on_close: Callable[[], None],
+    on_category: Callable[[int], None] | None = None,
 ) -> ModalDialog:
     """Build the scrollable Keyboard Shortcuts & Diagnostics Help modal (? / F1)."""
     rows: list[urwid.Widget] = [
@@ -213,6 +223,7 @@ def build_help_modal(
         desired_rows=len(rows) + 4,
         on_close=on_close,
         close_keys=("esc", "?", "f1", "q"),
+        on_category=on_category,
     )
 
 

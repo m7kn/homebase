@@ -48,7 +48,7 @@ class _SidebarItem(urwid.WidgetWrap):
 
 
 class Sidebar(urwid.WidgetWrap):
-    """Left-hand navigation sidebar with 6 numbered categories."""
+    """Left-hand navigation sidebar with 8 numbered categories."""
 
     def __init__(
         self,
@@ -61,16 +61,18 @@ class Sidebar(urwid.WidgetWrap):
         self._on_select = on_select
         self._compact = False
         self._suppress_signal = False
-        self._active_category = max(1, min(6, initial_category))
+        self._active_category = max(1, min(8, initial_category))
 
         sb = strings.sidebar
         entries = [
             (1, sb.overview, sb.overview_short),
-            (2, sb.storage, sb.storage_short),
-            (3, sb.hardware, sb.hardware_short),
+            (2, sb.compute, sb.compute_short),
+            (3, sb.storage, sb.storage_short),
             (4, sb.network, sb.network_short),
-            (5, sb.system, sb.system_short),
-            (6, sb.places, sb.places_short),
+            (5, sb.devices, sb.devices_short),
+            (6, sb.services, sb.services_short),
+            (7, sb.environment, sb.environment_short),
+            (8, sb.places, sb.places_short),
         ]
         self._items = [_SidebarItem(cid, full, short) for cid, full, short in entries]
         self._walker = urwid.SimpleFocusListWalker(self._items)
@@ -122,8 +124,8 @@ class Sidebar(urwid.WidgetWrap):
         return True
 
     def select_category(self, category_id: int, *, notify: bool = True) -> None:
-        """Select category 1..6 and optionally invoke callback."""
-        target = max(1, min(6, category_id))
+        """Select category 1..8 and optionally invoke callback."""
+        target = max(1, min(8, category_id))
         self._active_category = target
         self._refresh_active_styles()
 

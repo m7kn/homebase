@@ -6,17 +6,21 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class SidebarStrings:
     overview: str
+    compute: str
     storage: str
-    hardware: str
     network: str
-    system: str
+    devices: str
+    services: str
+    environment: str
     places: str
     # Compact labels for narrow terminals (width < 90 columns)
     overview_short: str
+    compute_short: str
     storage_short: str
-    hardware_short: str
     network_short: str
-    system_short: str
+    devices_short: str
+    services_short: str
+    environment_short: str
     places_short: str
 
 
@@ -60,11 +64,15 @@ class StorageStrings:
 
 
 @dataclass(frozen=True)
-class HardwareStrings:
+class ComputeStrings:
     cpu_card_title: str
     memory_card_title: str
     gpu_card_title: str
     sensors_card_title: str
+
+
+@dataclass(frozen=True)
+class DevicesStrings:
     battery_card_title: str
     usb_card_title: str
     pci_card_title: str
@@ -81,8 +89,7 @@ class NetworkStrings:
 
 
 @dataclass(frozen=True)
-class SystemStrings:
-    env_card_title: str
+class ServicesStrings:
     systemd_card_title: str
     failed_units_title: str
     no_failed_units: str
@@ -90,6 +97,12 @@ class SystemStrings:
     no_running_services: str
     running_label: str
     failed_label: str
+
+
+@dataclass(frozen=True)
+class EnvironmentStrings:
+    runtime_card_title: str
+    env_card_title: str
 
 
 @dataclass(frozen=True)
@@ -174,6 +187,7 @@ class CommonStrings:
     col_fstype: str
     col_slot: str
     col_usb_id: str
+    col_bus_dev: str
     col_unit: str
     col_status: str
     no_gpus: str
@@ -200,9 +214,11 @@ class Strings:
     footer: FooterStrings
     overview: OverviewStrings
     storage: StorageStrings
-    hardware: HardwareStrings
+    compute: ComputeStrings
+    devices: DevicesStrings
     network: NetworkStrings
-    system: SystemStrings
+    services: ServicesStrings
+    environment: EnvironmentStrings
     places: PlacesStrings
     modals: ModalStrings
     status: StatusMessages
@@ -213,21 +229,25 @@ EN = Strings(
     app_title="homebase",
     sidebar=SidebarStrings(
         overview="1 Overview",
-        storage="2 Storage",
-        hardware="3 Hardware",
+        compute="2 Compute",
+        storage="3 Storage",
         network="4 Network",
-        system="5 System",
-        places="6 Places",
+        devices="5 Devices",
+        services="6 Services",
+        environment="7 Environment",
+        places="8 Places",
         overview_short="1 Ovr",
-        storage_short="2 Str",
-        hardware_short="3 Hrd",
+        compute_short="2 Cmp",
+        storage_short="3 Str",
         network_short="4 Net",
-        system_short="5 Sys",
-        places_short="6 Plc",
+        devices_short="5 Dev",
+        services_short="6 Svc",
+        environment_short="7 Env",
+        places_short="8 Plc",
     ),
     footer=FooterStrings(
         global_hints="[F10] Menu  [?] Help  [q] Quit",
-        menu_hints="[1-6] Category  [Tab/→] Focus Items  [r] Refresh",
+        menu_hints="[1-8] Category  [Tab/→] Focus Items  [r] Refresh",
         partition_unmounted_hints="[m] Mount  [o] Open  [c] Copy UUID",
         partition_mounted_hints="[u] Unmount  [o] Open  [P] Power-off  [c] Copy UUID",
         place_hints="[Enter/o] Open  [s] Shell  [c] Copy Path",
@@ -258,11 +278,13 @@ EN = Strings(
         smart_unavailable="N/A",
         no_unmounted_drives="All connected volumes are mounted.",
     ),
-    hardware=HardwareStrings(
+    compute=ComputeStrings(
         cpu_card_title="Processor (CPU)",
         memory_card_title="Memory & Swap",
         gpu_card_title="Graphics (GPU)",
         sensors_card_title="Temperatures & Fans",
+    ),
+    devices=DevicesStrings(
         battery_card_title="Power & Battery",
         usb_card_title="USB Devices",
         pci_card_title="PCIe Controllers & Cards",
@@ -275,8 +297,7 @@ EN = Strings(
         dns_label="DNS Servers",
         no_shares="No mounted or configured network shares found.",
     ),
-    system=SystemStrings(
-        env_card_title="Environment & Tooling",
+    services=ServicesStrings(
         systemd_card_title="Systemd Service Summary",
         failed_units_title="Failed Units",
         no_failed_units="All systemd units are healthy (0 failed).",
@@ -284,6 +305,10 @@ EN = Strings(
         no_running_services="No running systemd services detected.",
         running_label="Running",
         failed_label="Failed",
+    ),
+    environment=EnvironmentStrings(
+        runtime_card_title="System & Runtime",
+        env_card_title="Environment & Tooling",
     ),
     places=PlacesStrings(
         places_card_title="Quick Access Places",
@@ -360,6 +385,7 @@ EN = Strings(
         col_fstype="Type",
         col_slot="Slot",
         col_usb_id="USB ID",
+        col_bus_dev="Bus/Dev",
         col_unit="Unit",
         col_status="Status",
         no_gpus="No GPUs detected.",
@@ -371,11 +397,11 @@ EN = Strings(
         help_shortcuts_title="Keyboard Shortcuts",
         help_diagnostics_title="Detected System Tools",
         help_shortcuts=(
-            ("1 - 6", "Jump directly to category 1..6"),
+            ("1 - 8", "Jump directly to category 1..8"),
             ("Up / Down, j / k", "Move cursor in sidebar or active view"),
             ("Tab, Right / l", "Focus main content panel"),
             ("Shift+Tab, Left / h", "Return focus to sidebar"),
-            ("Enter / o", "Open mount/place in file manager, or view unit logs"),
+            ("Enter / o", "Open mount/place in file manager, or view unit logs (Services)"),
             ("s", "Open interactive subshell at selected path"),
             ("m / u", "Mount / Unmount selected partition or network share"),
             ("P (Shift+P)", "Safely power off selected drive (udisksctl)"),

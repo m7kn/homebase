@@ -107,11 +107,15 @@ class UsbDevice:
 
 
 @dataclass(frozen=True)
-class HardwareData:
+class ComputeInfo:
     cpu: CpuInfo
     memory: MemoryInfo
     gpus: tuple[GpuInfo, ...]
     sensors: tuple[SensorReading, ...]
+
+
+@dataclass(frozen=True)
+class DevicesInfo:
     batteries: tuple[BatteryInfo, ...]
     pci_devices: tuple[PciDevice, ...]
     usb_devices: tuple[UsbDevice, ...]
@@ -156,7 +160,17 @@ class SystemdUnit:
 
 
 @dataclass(frozen=True)
-class SystemData:
+class ServicesInfo:
+    system_state: str
+    failed_units: tuple[SystemdUnit, ...]
+    running_services: tuple[SystemdUnit, ...]
+
+
+@dataclass(frozen=True)
+class EnvironmentInfo:
+    os_name: str
+    kernel: str
+    uptime_seconds: int
     desktop: str
     session_type: str
     shell: str
@@ -164,9 +178,6 @@ class SystemData:
     terminal: str
     python_version: str
     path_entries: tuple[str, ...]
-    system_state: str
-    failed_units: tuple[SystemdUnit, ...]
-    running_services: tuple[SystemdUnit, ...]
 
 
 @dataclass(frozen=True)

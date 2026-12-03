@@ -38,7 +38,7 @@ class AppConfig:
 
 def _clamp_category(value: object) -> int:
     if isinstance(value, int) and not isinstance(value, bool):
-        return max(1, min(6, value))
+        return max(1, min(8, value))
     return 1
 
 

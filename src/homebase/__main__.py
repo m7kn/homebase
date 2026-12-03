@@ -5,7 +5,17 @@ import sys
 
 from homebase import __version__
 from homebase.config import AppConfig, load_config
-from homebase.core import actions, hardware, network, places, services, storage, system_info
+from homebase.core import (
+    actions,
+    compute,
+    devices,
+    environment,
+    network,
+    places,
+    services,
+    storage,
+    system_info,
+)
 from homebase.ui.app import run_app
 
 
@@ -46,26 +56,29 @@ def _run_check_core(config: AppConfig) -> int:
             f"tran={dev.transport} smart={dev.smart_status} children={len(dev.children)}"
         )
 
-    hw = hardware.get_hardware_data(force_static=True)
+    comp = compute.get_compute_data(force_static=True)
     print(
-        f"[HardwareData] cpu={hw.cpu.model!r} "
-        f"cores={hw.cpu.physical_cores}P/{hw.cpu.logical_cores}L "
-        f"usage={hw.cpu.usage_percent}% load={hw.cpu.load_avg}"
+        f"[ComputeInfo] cpu={comp.cpu.model!r} "
+        f"cores={comp.cpu.physical_cores}P/{comp.cpu.logical_cores}L "
+        f"usage={comp.cpu.usage_percent}% load={comp.cpu.load_avg}"
     )
     print(
-        f"  memory={_format_bytes(hw.memory.used_bytes)}/{_format_bytes(hw.memory.total_bytes)} "
-        f"swap={_format_bytes(hw.memory.swap_used_bytes)}/{_format_bytes(hw.memory.swap_total_bytes)}"
+        f"  memory={_format_bytes(comp.memory.used_bytes)}/{_format_bytes(comp.memory.total_bytes)} "
+        f"swap={_format_bytes(comp.memory.swap_used_bytes)}/{_format_bytes(comp.memory.swap_total_bytes)}"
     )
-    print(
-        f"  gpus={len(hw.gpus)} sensors={len(hw.sensors)} batteries={len(hw.batteries)} "
-        f"pci={len(hw.pci_devices)} usb={len(hw.usb_devices)}"
-    )
-    for gpu in hw.gpus:
+    print(f"  gpus={len(comp.gpus)} sensors={len(comp.sensors)}")
+    for gpu in comp.gpus:
         print(
             f"    * GPU: {gpu.name} driver={gpu.driver} "
             f"vram={_format_bytes(gpu.vram_used_bytes)}/{_format_bytes(gpu.vram_total_bytes)} "
             f"temp={gpu.temp_celsius}"
         )
+
+    dev_info = devices.get_devices_data(force_static=True)
+    print(
+        f"[DevicesInfo] batteries={len(dev_info.batteries)} "
+        f"pci={len(dev_info.pci_devices)} usb={len(dev_info.usb_devices)}"
+    )
 
     net = network.get_network_data()
     print(
@@ -78,12 +91,19 @@ def _run_check_core(config: AppConfig) -> int:
             f"ipv4={list(iface.ipv4_addrs)}"
         )
 
-    sys_data = services.get_system_data()
+    svc = services.get_services_data()
     print(
-        f"[SystemData] desktop={sys_data.desktop} session={sys_data.session_type} "
-        f"python={sys_data.python_version} systemd={sys_data.system_state} "
-        f"failed_units={len(sys_data.failed_units)} "
-        f"running_services={len(sys_data.running_services)}"
+        f"[ServicesInfo] systemd={svc.system_state} "
+        f"failed_units={len(svc.failed_units)} "
+        f"running_services={len(svc.running_services)}"
+    )
+
+    env = environment.get_environment_data()
+    print(
+        f"[EnvironmentInfo] os={env.os_name!r} kernel={env.kernel} "
+        f"uptime={env.uptime_seconds}s desktop={env.desktop} session={env.session_type} "
+        f"shell={env.shell} python={env.python_version} "
+        f"path_entries={len(env.path_entries)}"
     )
 
     place_items = places.get_places(config.places)
@@ -131,9 +151,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--category",
         type=int,
-        choices=range(1, 7),
+        choices=range(1, 9),
         default=None,
-        help="Initial category index (1-6)",
+        help="Initial category index (1-8)",
     )
     parser.add_argument(
         "--check-core",

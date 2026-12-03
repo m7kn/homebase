@@ -1,11 +1,10 @@
-"""Hardware topology collector (CPU, memory, GPU, sensors, batteries, PCIe, USB)."""
+"""Connected device collector (batteries, PCIe controllers, and USB peripherals)."""
 
 from pathlib import Path
 import shlex
 
-from homebase.core import system_info
 from homebase.core.runner import run_command
-from homebase.models import BatteryInfo, HardwareData, PciDevice, UsbDevice
+from homebase.models import BatteryInfo, DevicesInfo, PciDevice, UsbDevice
 
 _PCI_CACHE: tuple[PciDevice, ...] | None = None
 _USB_CACHE: tuple[UsbDevice, ...] | None = None
@@ -106,13 +105,9 @@ def get_usb_devices(*, force_refresh: bool = False) -> tuple[UsbDevice, ...]:
     return _USB_CACHE
 
 
-def get_hardware_data(*, force_static: bool = False) -> HardwareData:
-    """Collect full hardware snapshot combining dynamic metrics and cached buses."""
-    return HardwareData(
-        cpu=system_info.get_cpu_info(),
-        memory=system_info.get_memory_info(),
-        gpus=system_info.get_gpu_info(force_static=force_static),
-        sensors=system_info.get_sensors(),
+def get_devices_data(*, force_static: bool = False) -> DevicesInfo:
+    """Collect connected batteries, PCIe devices, and USB peripherals."""
+    return DevicesInfo(
         batteries=get_batteries(),
         pci_devices=get_pci_devices(force_refresh=force_static),
         usb_devices=get_usb_devices(force_refresh=force_static),
