@@ -5,6 +5,7 @@ from collections.abc import Callable
 import urwid
 
 from homebase.strings import Strings
+from homebase.ui.theme import build_focus_map
 from homebase.ui.widgets import VimListBox
 
 SIDEBAR_FULL_WIDTH = 22
@@ -21,7 +22,11 @@ class _SidebarItem(urwid.WidgetWrap):
         self.short_label = short_label
         self._compact = False
         self._text = urwid.Text(f" {full_label}", wrap="clip")
-        self._attr = urwid.AttrMap(self._text, "sidebar_item", "sidebar_focus")
+        self._attr = urwid.AttrMap(
+            self._text,
+            "sidebar_item",
+            build_focus_map("sidebar_focus"),
+        )
         super().__init__(self._attr)
 
     def selectable(self) -> bool:

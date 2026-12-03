@@ -4,6 +4,8 @@ from typing import Any
 
 import urwid
 
+from homebase.ui.theme import build_focus_map
+
 
 def normalize_shortcut(key: str) -> str:
     """Return lowercase for single-letter shortcuts, leaving special keys untouched."""
@@ -117,7 +119,7 @@ class SelectableRow(urwid.WidgetWrap):
     ) -> None:
         self.payload = payload
         self.hint_kind = hint_kind
-        super().__init__(urwid.AttrMap(inner, normal_attr, focus_attr))
+        super().__init__(urwid.AttrMap(inner, normal_attr, build_focus_map(focus_attr)))
 
     def selectable(self) -> bool:
         return True

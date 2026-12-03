@@ -5,6 +5,7 @@ from collections.abc import Callable
 import urwid
 
 from homebase.strings import Strings
+from homebase.ui.theme import build_focus_map
 from homebase.ui.widgets import SelectableRow, VimListBox, normalize_shortcut
 
 
@@ -20,7 +21,7 @@ class _ModalActionItem(urwid.WidgetWrap):
             ],
             dividechars=1,
         )
-        super().__init__(urwid.AttrMap(cols, "modal_item", "modal_focus"))
+        super().__init__(urwid.AttrMap(cols, "modal_item", build_focus_map("modal_focus")))
 
     def selectable(self) -> bool:
         return True

@@ -18,6 +18,7 @@ PALETTES: dict[str, list[PaletteEntry]] = {
         ("header", "yellow,bold", "default"),
         ("row_normal", "light gray", "default"),
         ("row_focus", "black,bold", "light gray"),
+        ("selected", "black,bold", "light gray"),
         ("bar_normal", "white", "dark gray"),
         ("bar_complete", "black,bold", "dark cyan"),
         ("bar_warn", "black,bold", "brown"),
@@ -55,6 +56,7 @@ PALETTES: dict[str, list[PaletteEntry]] = {
         ("header", "yellow,bold", "default"),
         ("row_normal", "light gray", "default"),
         ("row_focus", "black,bold", "dark cyan"),
+        ("selected", "black,bold", "dark cyan"),
         ("bar_normal", "white", "dark gray"),
         ("bar_complete", "black,bold", "dark green"),
         ("bar_warn", "black,bold", "brown"),
@@ -92,6 +94,7 @@ PALETTES: dict[str, list[PaletteEntry]] = {
         ("header", "bold,underline", "default"),
         ("row_normal", "default", "default"),
         ("row_focus", "standout", "default"),
+        ("selected", "standout", "default"),
         ("bar_normal", "default", "default"),
         ("bar_complete", "standout", "default"),
         ("bar_warn", "standout", "default"),
@@ -115,6 +118,24 @@ PALETTES: dict[str, list[PaletteEntry]] = {
         ("modal_warn", "bold", "default"),
     ],
 }
+
+
+def _palette_attr_names() -> set[str]:
+    """Return every display attribute name defined across all themes."""
+    return {attr for entries in PALETTES.values() for attr, _, _ in entries}
+
+
+def build_focus_map(focus_attr: str = "selected") -> dict[str | None, str]:
+    """Map every themed attribute to *focus_attr* so focused rows render uniformly.
+
+    A plain string focus map only remaps the unnamed (``None``) attribute, which
+    leaves explicitly styled text and progress-bar segments on their normal
+    background. Mapping every palette attribute keeps the whole focused row on
+    the same inverse background.
+    """
+    names = _palette_attr_names()
+    names.add(focus_attr)
+    return {None: focus_attr, **{name: focus_attr for name in names}}
 
 
 def get_palette(theme_name: str = "default") -> list[PaletteEntry]:
