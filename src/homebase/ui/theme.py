@@ -2,6 +2,13 @@
 
 PaletteEntry = tuple[str, str, str]
 
+BAR_EMPTY_ATTR = "bar_normal"
+BAR_EMPTY_FOCUS_ATTR = "bar_normal_focus"
+BAR_COMPLETE_ATTR = "bar_complete"
+BAR_WARN_ATTR = "bar_warn"
+BAR_CRIT_ATTR = "bar_crit"
+BAR_FILLED_ATTRS = (BAR_COMPLETE_ATTR, BAR_WARN_ATTR, BAR_CRIT_ATTR)
+
 PALETTES: dict[str, list[PaletteEntry]] = {
     "default": [
         ("body", "light gray", "default"),
@@ -20,6 +27,7 @@ PALETTES: dict[str, list[PaletteEntry]] = {
         ("row_focus", "black,bold", "light gray"),
         ("selected", "black,bold", "light gray"),
         ("bar_normal", "white", "dark gray"),
+        ("bar_normal_focus", "light gray", "black"),
         ("bar_complete", "black,bold", "dark cyan"),
         ("bar_warn", "black,bold", "brown"),
         ("bar_crit", "white,bold", "dark red"),
@@ -58,6 +66,7 @@ PALETTES: dict[str, list[PaletteEntry]] = {
         ("row_focus", "black,bold", "dark cyan"),
         ("selected", "black,bold", "dark cyan"),
         ("bar_normal", "white", "dark gray"),
+        ("bar_normal_focus", "light gray", "black"),
         ("bar_complete", "black,bold", "dark green"),
         ("bar_warn", "black,bold", "brown"),
         ("bar_crit", "white,bold", "dark red"),
@@ -96,6 +105,7 @@ PALETTES: dict[str, list[PaletteEntry]] = {
         ("row_focus", "standout", "default"),
         ("selected", "standout", "default"),
         ("bar_normal", "default", "default"),
+        ("bar_normal_focus", "white", "black"),
         ("bar_complete", "standout", "default"),
         ("bar_warn", "standout", "default"),
         ("bar_crit", "standout,bold", "default"),
@@ -126,16 +136,23 @@ def _palette_attr_names() -> set[str]:
 
 
 def build_focus_map(focus_attr: str = "selected") -> dict[str | None, str]:
-    """Map every themed attribute to *focus_attr* so focused rows render uniformly.
+    """Build a focus map that keeps progress bars readable on the selected row.
 
-    A plain string focus map only remaps the unnamed (``None``) attribute, which
-    leaves explicitly styled text and progress-bar segments on their normal
-    background. Mapping every palette attribute keeps the whole focused row on
-    the same inverse background.
+    Text and container attributes collapse onto *focus_attr* so the focused row
+    renders on one uniform inverse background. Progress-bar segments are the
+    exception: filled segments keep their normal colour coding, while the empty
+    track switches to the dark ``bar_normal_focus`` style so the filled and
+    empty portions stay clearly separated inside the selection bar.
     """
     names = _palette_attr_names()
     names.add(focus_attr)
-    return {None: focus_attr, **{name: focus_attr for name in names}}
+    focus_map: dict[str | None, str] = {None: focus_attr, **{name: focus_attr for name in names}}
+
+    for attr in BAR_FILLED_ATTRS:
+        focus_map[attr] = attr
+    focus_map[BAR_EMPTY_ATTR] = BAR_EMPTY_FOCUS_ATTR
+    focus_map[BAR_EMPTY_FOCUS_ATTR] = BAR_EMPTY_FOCUS_ATTR
+    return focus_map
 
 
 def get_palette(theme_name: str = "default") -> list[PaletteEntry]:

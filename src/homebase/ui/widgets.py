@@ -4,7 +4,13 @@ from typing import Any
 
 import urwid
 
-from homebase.ui.theme import build_focus_map
+from homebase.ui.theme import (
+    BAR_COMPLETE_ATTR,
+    BAR_CRIT_ATTR,
+    BAR_EMPTY_ATTR,
+    BAR_WARN_ATTR,
+    build_focus_map,
+)
 
 
 def normalize_shortcut(key: str) -> str:
@@ -87,14 +93,14 @@ class UsageBar(urwid.WidgetWrap):
     def __init__(self, percent: float | None, *, width: int | None = None) -> None:
         pct = max(0.0, min(100.0, float(percent))) if percent is not None else 0.0
         if pct >= 90.0:
-            complete_attr = "bar_crit"
+            complete_attr = BAR_CRIT_ATTR
         elif pct >= 75.0:
-            complete_attr = "bar_warn"
+            complete_attr = BAR_WARN_ATTR
         else:
-            complete_attr = "bar_complete"
+            complete_attr = BAR_COMPLETE_ATTR
 
         bar = urwid.ProgressBar(
-            normal="bar_normal",
+            normal=BAR_EMPTY_ATTR,
             complete=complete_attr,
             current=int(round(pct)),
             done=100,
