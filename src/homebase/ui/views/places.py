@@ -9,7 +9,7 @@ from homebase.core import places
 from homebase.models import PlaceItem
 from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
-from homebase.ui.widgets import Card, SelectableRow, format_bytes
+from homebase.ui.widgets import Card, SelectableRow, format_bytes, normalize_shortcut
 
 
 class PlacesView(BaseView):
@@ -72,6 +72,7 @@ class PlacesView(BaseView):
         self._replace_items([Card(s.places.places_card_title, widgets)])
 
     def handle_key(self, key: str) -> bool:
+        key = normalize_shortcut(key)
         row = self.get_focused_row()
         if row is None or not isinstance(row.payload, PlaceItem):
             return False

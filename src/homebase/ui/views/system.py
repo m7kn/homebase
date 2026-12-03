@@ -8,7 +8,7 @@ from homebase.core import services
 from homebase.models import SystemData, SystemdUnit
 from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
-from homebase.ui.widgets import Card, KeyValueRow, SelectableRow
+from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, normalize_shortcut
 
 
 class SystemView(BaseView):
@@ -141,6 +141,7 @@ class SystemView(BaseView):
         self._replace_items(cards)
 
     def handle_key(self, key: str) -> bool:
+        key = normalize_shortcut(key)
         row = self.get_focused_row()
         if row is None:
             return False

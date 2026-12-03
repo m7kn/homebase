@@ -8,7 +8,7 @@ from homebase.core import hardware
 from homebase.models import HardwareData, PciDevice, UsbDevice
 from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
-from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, UsageBar, format_bytes
+from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, UsageBar, format_bytes, normalize_shortcut
 
 
 class HardwareView(BaseView):
@@ -274,6 +274,7 @@ class HardwareView(BaseView):
         return None
 
     def handle_key(self, key: str) -> bool:
+        key = normalize_shortcut(key)
         if key != "c":
             return False
         row = self.get_focused_row()

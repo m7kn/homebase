@@ -5,6 +5,13 @@ from typing import Any
 import urwid
 
 
+def normalize_shortcut(key: str) -> str:
+    """Return lowercase for single-letter shortcuts, leaving special keys untouched."""
+    if len(key) == 1 and key.isalpha():
+        return key.lower()
+    return key
+
+
 def format_bytes(num_bytes: int | None) -> str:
     """Format byte counts into binary IEC units (GiB, TiB, etc.)."""
     if num_bytes is None:
@@ -133,6 +140,8 @@ class VimListBox(urwid.ListBox):
     """ListBox supporting j/k movement plus page scrolling inside tall cards."""
 
     def keypress(self, size: tuple[int, int], key: str) -> str | None:
+        key = normalize_shortcut(key)
+
         if key == "j":
             key = "down"
         elif key == "k":

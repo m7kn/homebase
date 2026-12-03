@@ -1,6 +1,7 @@
 """Main urwid application controller, focus management, timers, and screen suspension."""
 
 from collections.abc import Callable
+import sys
 from typing import Any
 
 import urwid
@@ -24,6 +25,7 @@ from homebase.ui.sidebar import (
     Sidebar,
 )
 from homebase.ui.theme import get_palette
+from homebase.ui.widgets import normalize_shortcut
 from homebase.ui.views import (
     BaseView,
     HardwareView,
@@ -34,6 +36,12 @@ from homebase.ui.views import (
     SystemView,
     ViewCallbacks,
 )
+
+
+def _reset_keyboard_protocol() -> None:
+    """Pop any lingering Kitty/CSI-u keyboard protocol mode before input handling."""
+    sys.stdout.write("\x1b[<u")
+    sys.stdout.flush()
 
 
 class _ResponsiveColumns(urwid.Columns):
@@ -226,6 +234,8 @@ class HomebaseApp(ViewCallbacks):
             res = runner_fn()
         finally:
             self.loop.screen.start()
+            _reset_keyboard_protocol()
+            self.loop.draw_screen()
         self.refresh_active(force_static=True)
         self.loop.draw_screen()
         if hasattr(res, "success") and not res.success:
@@ -281,6 +291,8 @@ class HomebaseApp(ViewCallbacks):
             return fn(kname, interactive=True)
         finally:
             self.loop.screen.start()
+            _reset_keyboard_protocol()
+            self.loop.draw_screen()
 
     def refresh_active(self, *, force_static: bool = False) -> None:
         self._safe_refresh_view(self.active_view, force_static=force_static)
@@ -363,6 +375,7 @@ class HomebaseApp(ViewCallbacks):
         self._update_footer_hints()
 
     def handle_unhandled_input(self, key: str) -> bool | None:
+        key = normalize_shortcut(key)
         if key == "window resize":
             if self.loop is not None:
                 cols, _ = self.loop.screen.get_cols_rows()
@@ -435,6 +448,7 @@ class HomebaseApp(ViewCallbacks):
         self._apply_responsive_width(cols)
         self._schedule_refresh()
 
+        _reset_keyboard_protocol()
         try:
             self.loop.run()
         except KeyboardInterrupt:

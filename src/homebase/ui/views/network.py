@@ -8,7 +8,7 @@ from homebase.core import network
 from homebase.models import NetworkData, NetworkInterface, NetworkShare
 from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
-from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, format_bytes
+from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, format_bytes, normalize_shortcut
 
 
 class NetworkView(BaseView):
@@ -130,6 +130,7 @@ class NetworkView(BaseView):
 
     def _share_action(self, share: NetworkShare, key: str) -> bool:
         s = self._strings
+        key = normalize_shortcut(key)
         if key == "m":
             if share.is_mounted:
                 return False
@@ -195,6 +196,7 @@ class NetworkView(BaseView):
         return None
 
     def handle_key(self, key: str) -> bool:
+        key = normalize_shortcut(key)
         row = self.get_focused_row()
         if row is None:
             return False

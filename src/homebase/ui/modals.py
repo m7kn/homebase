@@ -5,7 +5,7 @@ from collections.abc import Callable
 import urwid
 
 from homebase.strings import Strings
-from homebase.ui.widgets import SelectableRow, VimListBox
+from homebase.ui.widgets import SelectableRow, VimListBox, normalize_shortcut
 
 
 class _ModalActionItem(urwid.WidgetWrap):
@@ -81,7 +81,7 @@ class ModalDialog(urwid.WidgetWrap):
     def keypress(self, size: tuple[int, int], key: str) -> str | None:
         if key == "window resize":
             return key
-        if key in self._close_keys:
+        if key in self._close_keys or normalize_shortcut(key) in self._close_keys:
             self._on_close()
             return None
         if key == "enter" and self._on_activate is not None:

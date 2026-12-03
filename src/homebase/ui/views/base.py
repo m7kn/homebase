@@ -8,7 +8,7 @@ import urwid
 from homebase.core import storage
 from homebase.models import ActionResult, BlockDevice
 from homebase.strings import Strings
-from homebase.ui.widgets import Card, SelectableRow, VimListBox
+from homebase.ui.widgets import Card, SelectableRow, VimListBox, normalize_shortcut
 
 
 class ViewCallbacks(Protocol):
@@ -115,6 +115,8 @@ def handle_block_device_key(
     strings: Strings,
 ) -> bool:
     """Execute standard mount/unmount/power-off/open/shell/copy actions on a BlockDevice."""
+    key = normalize_shortcut(key)
+
     if key == "m":
         if dev.mountpoint is not None:
             return False
@@ -127,7 +129,7 @@ def handle_block_device_key(
         callbacks.perform_storage_action("unmount", dev.kname)
         return True
 
-    if key == "P":
+    if key == "p":
         if not storage.can_power_off(dev):
             return True
         disk = dev.pkname or dev.kname
