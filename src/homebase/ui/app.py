@@ -6,7 +6,7 @@ from typing import Any
 
 import urwid
 
-from homebase.config import AppConfig
+from homebase.config import AppConfig, view_id_for_name
 from homebase.core import actions, services, storage
 from homebase.models import ActionResult, BlockDevice
 from homebase.strings import get_strings
@@ -14,6 +14,7 @@ from homebase.ui.footer import Footer
 from homebase.ui.modals import (
     ModalDialog,
     build_action_menu_modal,
+    build_confirm_modal,
     build_help_modal,
     build_unit_status_modal,
     wrap_modal_overlay,
@@ -21,10 +22,9 @@ from homebase.ui.modals import (
 from homebase.ui.sidebar import (
     COMPACT_THRESHOLD_COLS,
     SIDEBAR_COMPACT_WIDTH,
-    SIDEBAR_FULL_WIDTH,
     Sidebar,
 )
-from homebase.ui.theme import get_palette
+from homebase.ui.theme import get_palette, theme_overrides
 from homebase.ui.widgets import normalize_shortcut
 from homebase.ui.views import (
     BaseView,
@@ -75,30 +75,44 @@ class _ResponsiveColumns(urwid.Columns):
 class HomebaseApp(ViewCallbacks):
     """Top-level TUI application controller."""
 
-    def __init__(self, config: AppConfig, *, initial_category: int | None = None) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        *,
+        initial_category: int | None = None,
+        warning: str | None = None,
+    ) -> None:
         self.config = config
-        self.strings = get_strings(config.general.language)
-        self.show_system_mounts = config.general.show_system_mounts
+        self.warning = warning
+        self.strings = get_strings("en")
+        self.show_system_mounts = False
+        self.sidebar_width = max(8, config.ui.sidebar_width)
         self.loop: urwid.MainLoop | None = None
         self._refresh_alarm: Any = None
         self._active_category = max(
             1,
-            min(8, initial_category if initial_category is not None else config.general.default_category),
+            min(
+                8,
+                initial_category
+                if initial_category is not None
+                else view_id_for_name(config.general.default_view),
+            ),
         )
 
         self.sidebar = Sidebar(
             self.strings,
             initial_category=self._active_category,
             on_select=self._on_category_selected,
+            full_width=self.sidebar_width,
         )
-        self.footer = Footer(self.strings)
+        self.footer = Footer(self.strings, show_hints=config.ui.show_footer_hints)
         self.views: dict[int, BaseView] = self._create_views()
         self._loaded_views: set[int] = set()
 
         self._content_holder = urwid.WidgetPlaceholder(self.views[self._active_category])
         self._columns = _ResponsiveColumns(
             [
-                ("fixed", SIDEBAR_FULL_WIDTH, self.sidebar),
+                ("fixed", self.sidebar_width, self.sidebar),
                 ("weight", 1, self._content_holder),
             ],
             on_width_check=self._apply_responsive_width,
@@ -114,17 +128,21 @@ class HomebaseApp(ViewCallbacks):
 
         self._activate_category(self._active_category, refresh=True, force_static=True)
         self._update_footer_hints()
+        if self.warning:
+            self.footer.show_warning(
+                self.strings.status.config_warning.format(message=self.warning)
+            )
 
     def _create_views(self) -> dict[int, BaseView]:
         return {
-            1: OverviewView(self.strings, self),
-            2: ComputeView(self.strings, self),
-            3: StorageView(self.strings, self),
-            4: NetworkView(self.strings, self),
-            5: DevicesView(self.strings, self),
-            6: ServicesView(self.strings, self),
-            7: EnvironmentView(self.strings, self),
-            8: PlacesView(self.strings, self, custom_places=self.config.places),
+            1: OverviewView(self.strings, self, config=self.config),
+            2: ComputeView(self.strings, self, config=self.config),
+            3: StorageView(self.strings, self, config=self.config),
+            4: NetworkView(self.strings, self, config=self.config),
+            5: DevicesView(self.strings, self, config=self.config),
+            6: ServicesView(self.strings, self, config=self.config),
+            7: EnvironmentView(self.strings, self, config=self.config),
+            8: PlacesView(self.strings, self, config=self.config),
         }
 
     @property
@@ -134,7 +152,7 @@ class HomebaseApp(ViewCallbacks):
     def _apply_responsive_width(self, cols: int) -> None:
         compact = cols < COMPACT_THRESHOLD_COLS
         if self.sidebar.set_compact(compact):
-            width = SIDEBAR_COMPACT_WIDTH if compact else SIDEBAR_FULL_WIDTH
+            width = SIDEBAR_COMPACT_WIDTH if compact else self.sidebar_width
             self._columns.contents[0] = (
                 self.sidebar,
                 self._columns.options("given", width),
@@ -188,9 +206,23 @@ class HomebaseApp(ViewCallbacks):
             "network_share": f.network_share_hints,
             "service": f.service_hints,
         }
+        allow_unmount = True
+        row = self.active_view.get_focused_row()
+        payload = getattr(row, "payload", None)
+        if isinstance(payload, BlockDevice):
+            allow_unmount = not storage.is_protected_mountpoint(
+                payload.mountpoint, self.config.storage
+            )
+        elif hasattr(payload, "mountpoint") and isinstance(
+            getattr(payload, "mountpoint", None), str
+        ):
+            allow_unmount = not storage.is_protected_mountpoint(
+                payload.mountpoint, self.config.storage
+            )
         self.footer.set_hints(
             hint_map.get(hint_kind, f.menu_hints),
             allow_power_off=self._focused_power_off_allowed(),
+            allow_unmount=allow_unmount,
         )
 
     def _focused_power_off_allowed(self) -> bool:
@@ -199,6 +231,26 @@ class HomebaseApp(ViewCallbacks):
         if isinstance(dev, BlockDevice):
             return storage.can_power_off(dev)
         return True
+
+    def is_unmount_protected(self, mountpoint: str | None) -> bool:
+        return storage.is_protected_mountpoint(mountpoint, self.config.storage)
+
+    def request_confirmation(self, question: str, on_confirm: Callable[[], None]) -> None:
+        """Ask for confirmation when enabled; otherwise run the action immediately."""
+        if not self.config.general.confirm_actions:
+            on_confirm()
+            return
+        dialog = build_confirm_modal(
+            self.strings,
+            question,
+            on_confirm=lambda: self._confirmed(on_confirm),
+            on_close=self.close_modal,
+        )
+        self._show_modal(dialog)
+
+    def _confirmed(self, on_confirm: Callable[[], None]) -> None:
+        self.close_modal()
+        on_confirm()
 
     # --- ViewCallbacks ---
 
@@ -438,12 +490,17 @@ class HomebaseApp(ViewCallbacks):
         self._refresh_alarm = self.loop.set_alarm_in(interval, self._on_refresh_timer)
 
     def _on_refresh_timer(self, _loop: urwid.MainLoop, _user_data: Any) -> None:
-        self.refresh_active(force_static=False)
+        # Avoid stealing focus or disturbing data while a modal dialog is open.
+        if self._active_modal is None:
+            self.refresh_active(force_static=False)
         self._schedule_refresh()
 
     def run(self) -> int:
         """Start the urwid MainLoop and return process exit code."""
-        palette = get_palette(self.config.general.theme)
+        palette = get_palette(
+            self.config.theme.preset,
+            overrides=theme_overrides(self.config.theme),
+        )
         self.loop = urwid.MainLoop(
             self.root_widget,
             palette=palette,
@@ -468,7 +525,12 @@ class HomebaseApp(ViewCallbacks):
         return 0
 
 
-def run_app(config: AppConfig, *, initial_category: int | None = None) -> int:
+def run_app(
+    config: AppConfig,
+    *,
+    initial_category: int | None = None,
+    warning: str | None = None,
+) -> int:
     """Create and run the homebase urwid TUI application."""
-    app = HomebaseApp(config, initial_category=initial_category)
+    app = HomebaseApp(config, initial_category=initial_category, warning=warning)
     return app.run()

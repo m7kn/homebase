@@ -6,6 +6,7 @@ from pathlib import Path
 import platform
 import socket
 
+from homebase.config import AppConfig
 from homebase.core import compute, network, storage
 from homebase.models import HostInfo, OverviewData
 
@@ -66,16 +67,19 @@ def get_host_info() -> HostInfo:
 
 def get_overview_data(
     *,
+    config: AppConfig | None = None,
     show_system_mounts: bool = False,
     force_static: bool = False,
 ) -> OverviewData:
     """Aggregate host, drive, CPU, memory, GPU, and network overview data."""
+    app_config = config if config is not None else AppConfig()
     storage_data = storage.get_storage_data(
+        config=app_config.storage,
         show_system_mounts=show_system_mounts,
         include_smart=False,
         force_smart=False,
     )
-    net_data = network.get_network_data()
+    net_data = network.get_network_data(app_config.network)
     return OverviewData(
         host=get_host_info(),
         drives=storage_data.devices,

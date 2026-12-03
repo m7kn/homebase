@@ -4,22 +4,47 @@ from collections.abc import Callable
 
 import urwid
 
+from homebase.config import AppConfig
 from homebase.core import compute
 from homebase.models import ComputeInfo
 from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
-from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, UsageBar, format_bytes, normalize_shortcut
+from homebase.ui.widgets import (
+    Card,
+    KeyValueRow,
+    SelectableRow,
+    UsageBar,
+    format_bytes,
+    format_temp,
+    normalize_shortcut,
+)
 
 
 class ComputeView(BaseView):
     """Detailed compute resources, sensors, and GPU metrics view."""
 
-    def __init__(self, strings: Strings, callbacks: ViewCallbacks) -> None:
-        super().__init__(strings, callbacks)
+    def __init__(
+        self,
+        strings: Strings,
+        callbacks: ViewCallbacks,
+        config: AppConfig | None = None,
+    ) -> None:
+        super().__init__(strings, callbacks, config)
         self._data: ComputeInfo | None = None
 
+    def _fmt(self, value: int | None) -> str:
+        return format_bytes(value, unit_system=self._config.compute.unit_system)
+
+    def _bar(self, percent: float, *, kind: str) -> UsageBar:
+        cfg = self._config.compute
+        warn = cfg.cpu_warn if kind == "cpu" else cfg.ram_warn
+        crit = cfg.cpu_crit if kind == "cpu" else cfg.ram_crit
+        return UsageBar(percent, warn=warn, crit=crit)
+
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
-        self._data = compute.get_compute_data(force_static=force_static)
+        self._data = compute.get_compute_data(
+            force_static=force_static, config=self._config.compute
+        )
         self._rebuild()
 
     def _build_cpu_card(self, data: ComputeInfo) -> Card:
@@ -43,7 +68,7 @@ class ComputeView(BaseView):
             urwid.Columns(
                 [
                     ("fixed", 16, urwid.Text(("key", s.common.util_label))),
-                    ("weight", 1, UsageBar(cpu.usage_percent)),
+                    ("weight", 1, self._bar(cpu.usage_percent, kind="cpu")),
                     ("fixed", 8, urwid.Text(f" {cpu.usage_percent:5.1f}%")),
                 ],
                 dividechars=1,
@@ -71,12 +96,12 @@ class ComputeView(BaseView):
             urwid.Columns(
                 [
                     ("fixed", 16, urwid.Text(("key", s.common.memory_label))),
-                    ("weight", 1, UsageBar(mem_pct)),
+                    ("weight", 1, self._bar(mem_pct, kind="ram")),
                     (
                         "fixed",
                         28,
                         urwid.Text(
-                            f" {mem_pct:5.1f}%  {format_bytes(mem.used_bytes)} / {format_bytes(mem.total_bytes)}"
+                            f" {mem_pct:5.1f}%  {self._fmt(mem.used_bytes)} / {self._fmt(mem.total_bytes)}"
                         ),
                     ),
                 ],
@@ -84,7 +109,7 @@ class ComputeView(BaseView):
             ),
             KeyValueRow(
                 s.common.cached_label,
-                f"{format_bytes(mem.cached_bytes)}  ({s.common.free_label}: {format_bytes(mem.available_bytes)})",
+                f"{self._fmt(mem.cached_bytes)}  ({s.common.free_label}: {self._fmt(mem.available_bytes)})",
             ),
         ]
         if mem.swap_total_bytes > 0:
@@ -92,12 +117,12 @@ class ComputeView(BaseView):
                 urwid.Columns(
                     [
                         ("fixed", 16, urwid.Text(("key", s.common.swap_label))),
-                        ("weight", 1, UsageBar(swap_pct)),
+                        ("weight", 1, self._bar(swap_pct, kind="ram")),
                         (
                             "fixed",
                             28,
                             urwid.Text(
-                                f" {swap_pct:5.1f}%  {format_bytes(mem.swap_used_bytes)} / {format_bytes(mem.swap_total_bytes)}"
+                                f" {swap_pct:5.1f}%  {self._fmt(mem.swap_used_bytes)} / {self._fmt(mem.swap_total_bytes)}"
                             ),
                         ),
                     ],
@@ -129,12 +154,20 @@ class ComputeView(BaseView):
                     urwid.Columns(
                         [
                             ("fixed", 16, urwid.Text(("key", s.common.vram_label))),
-                            ("weight", 1, UsageBar(vram_pct)),
+                            (
+                                "weight",
+                                1,
+                                UsageBar(
+                                    vram_pct,
+                                    warn=self._config.compute.ram_warn,
+                                    crit=self._config.compute.ram_crit,
+                                ),
+                            ),
                             (
                                 "fixed",
                                 28,
                                 urwid.Text(
-                                    f" {vram_pct:5.1f}%  {format_bytes(gpu.vram_used_bytes)} / {format_bytes(gpu.vram_total_bytes)}"
+                                    f" {vram_pct:5.1f}%  {self._fmt(gpu.vram_used_bytes)} / {self._fmt(gpu.vram_total_bytes)}"
                                 ),
                             ),
                         ],
@@ -143,7 +176,10 @@ class ComputeView(BaseView):
                 )
             extra: list[str] = []
             if gpu.temp_celsius is not None:
-                extra.append(f"{s.common.temp_label}: {gpu.temp_celsius:.0f}°C")
+                extra.append(
+                    f"{s.common.temp_label}: "
+                    f"{format_temp(gpu.temp_celsius, temp_unit=self._config.compute.temp_unit)}"
+                )
             if gpu.utilization_percent is not None:
                 extra.append(f"{s.common.util_label}: {gpu.utilization_percent:.0f}%")
             if extra:
@@ -158,10 +194,19 @@ class ComputeView(BaseView):
             widgets.append(urwid.Text(("muted", s.common.no_sensors)))
             return Card(s.compute.sensors_card_title, widgets)
 
+        cfg = self._config.compute
         for reading in data.sensors:
             if reading.unit == "°C":
-                val_str = f"{reading.value:.1f} {reading.unit}"
-                attr = "error" if reading.value >= 85.0 else ("warn" if reading.value >= 70.0 else "ok")
+                if cfg.temp_unit == "fahrenheit":
+                    display = reading.value * 9.0 / 5.0 + 32.0
+                    val_str = f"{display:.1f} °F"
+                else:
+                    val_str = f"{reading.value:.1f} °C"
+                attr = (
+                    "error"
+                    if reading.value >= cfg.temp_crit
+                    else ("warn" if reading.value >= cfg.temp_warn else "ok")
+                )
             else:
                 val_str = f"{int(reading.value)} {reading.unit}"
                 attr = "value"

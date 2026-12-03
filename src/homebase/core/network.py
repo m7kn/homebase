@@ -3,10 +3,12 @@
 from pathlib import Path
 from typing import Any
 
+from homebase.config import NetworkConfig
 from homebase.core.runner import run_command, run_json
 from homebase.models import ActionResult, NetworkData, NetworkInterface, NetworkShare
 
 _VPN_PREFIXES = ("wg", "tun", "tap", "tailscale", "ppp", "vpn")
+_VIRTUAL_PREFIXES = ("veth", "docker", "virbr", "br-")
 _NET_FSTYPES = frozenset({"cifs", "smb3", "nfs", "nfs4", "fuse.sshfs", "sshfs"})
 
 
@@ -18,7 +20,7 @@ def _read_sys_int(path: Path) -> int | None:
         return None
 
 
-def _get_interfaces() -> tuple[NetworkInterface, ...]:
+def _get_interfaces(filters: NetworkConfig) -> tuple[NetworkInterface, ...]:
     data, res = run_json(["ip", "-j", "addr"])
     if not res.ok or not isinstance(data, list):
         return ()
@@ -29,6 +31,10 @@ def _get_interfaces() -> tuple[NetworkInterface, ...]:
             continue
         name = str(item.get("ifname") or "")
         if not name:
+            continue
+        if filters.hide_loopback and name == "lo":
+            continue
+        if filters.hide_virtual and name.startswith(_VIRTUAL_PREFIXES):
             continue
 
         state = str(item.get("operstate") or "UNKNOWN").upper()
@@ -166,10 +172,11 @@ def _get_network_shares() -> tuple[NetworkShare, ...]:
     return tuple(shares)
 
 
-def get_network_data() -> NetworkData:
+def get_network_data(config: NetworkConfig | None = None) -> NetworkData:
     """Collect network interfaces, default gateway, DNS servers, and shares."""
+    filters = config if config is not None else NetworkConfig()
     return NetworkData(
-        interfaces=_get_interfaces(),
+        interfaces=_get_interfaces(filters),
         default_gateway=_get_default_gateway(),
         dns_servers=_get_dns_servers(),
         shares=_get_network_shares(),

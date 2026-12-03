@@ -20,18 +20,35 @@ def normalize_shortcut(key: str) -> str:
     return key
 
 
-def format_bytes(num_bytes: int | None) -> str:
-    """Format byte counts into binary IEC units (GiB, TiB, etc.)."""
+def format_bytes(num_bytes: int | None, *, unit_system: str = "binary") -> str:
+    """Format byte counts into binary (IEC) or decimal (SI) units."""
     if num_bytes is None:
         return "N/A"
     value = float(max(0, num_bytes))
-    for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB"):
-        if value < 1024.0 or unit == "PiB":
+    decimal = unit_system == "decimal"
+    step = 1000.0 if decimal else 1024.0
+    units = (
+        ("B", "KB", "MB", "GB", "TB", "PB")
+        if decimal
+        else ("B", "KiB", "MiB", "GiB", "TiB", "PiB")
+    )
+    for unit in units:
+        if value < step or unit == units[-1]:
             if unit == "B":
                 return f"{int(value)} B"
             return f"{value:.1f} {unit}"
-        value /= 1024.0
+        value /= step
     return f"{num_bytes} B"
+
+
+def format_temp(celsius: float | None, *, temp_unit: str = "celsius") -> str:
+    """Format a Celsius reading using the configured temperature unit."""
+    if celsius is None:
+        return "N/A"
+    if temp_unit == "fahrenheit":
+        return f"{celsius * 9.0 / 5.0 + 32.0:.0f}°F"
+    return f"{celsius:.0f}°C"
+
 
 
 def format_uptime(seconds: int) -> str:
@@ -90,11 +107,18 @@ class KeyValueRow(urwid.WidgetWrap):
 class UsageBar(urwid.WidgetWrap):
     """Color-coded urwid.ProgressBar wrapper for disk, CPU, memory, and VRAM."""
 
-    def __init__(self, percent: float | None, *, width: int | None = None) -> None:
+    def __init__(
+        self,
+        percent: float | None,
+        *,
+        width: int | None = None,
+        warn: float = 75.0,
+        crit: float = 90.0,
+    ) -> None:
         pct = max(0.0, min(100.0, float(percent))) if percent is not None else 0.0
-        if pct >= 90.0:
+        if pct >= crit:
             complete_attr = BAR_CRIT_ATTR
-        elif pct >= 75.0:
+        elif pct >= warn:
             complete_attr = BAR_WARN_ATTR
         else:
             complete_attr = BAR_COMPLETE_ATTR

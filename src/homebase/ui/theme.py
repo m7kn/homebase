@@ -1,4 +1,4 @@
-"""Urwid color palettes for homebase (default, solarized, monochrome)."""
+"""Urwid color palettes for homebase (dark, solarized, light) with overrides."""
 
 PaletteEntry = tuple[str, str, str]
 
@@ -10,7 +10,7 @@ BAR_CRIT_ATTR = "bar_crit"
 BAR_FILLED_ATTRS = (BAR_COMPLETE_ATTR, BAR_WARN_ATTR, BAR_CRIT_ATTR)
 
 PALETTES: dict[str, list[PaletteEntry]] = {
-    "default": [
+    "dark": [
         ("body", "light gray", "default"),
         ("sidebar", "light gray", "default"),
         ("sidebar_title", "light cyan,bold", "default"),
@@ -88,6 +88,46 @@ PALETTES: dict[str, list[PaletteEntry]] = {
         ("modal_ok", "light green,bold", "black"),
         ("modal_warn", "yellow,bold", "black"),
     ],
+    "light": [
+        ("body", "black", "default"),
+        ("sidebar", "black", "default"),
+        ("sidebar_title", "dark blue,bold", "default"),
+        ("sidebar_item", "black", "default"),
+        ("sidebar_focus", "white,bold", "dark blue"),
+        ("sidebar_active", "dark blue,bold", "default"),
+        ("card_border", "dark blue", "default"),
+        ("card_title", "dark blue,bold", "default"),
+        ("key", "dark blue", "default"),
+        ("value", "black", "default"),
+        ("muted", "dark gray", "default"),
+        ("header", "dark red,bold", "default"),
+        ("row_normal", "black", "default"),
+        ("row_focus", "white,bold", "dark blue"),
+        ("selected", "white,bold", "dark blue"),
+        ("bar_normal", "black", "light gray"),
+        ("bar_normal_focus", "white", "dark gray"),
+        ("bar_complete", "white,bold", "dark green"),
+        ("bar_warn", "black,bold", "yellow"),
+        ("bar_crit", "white,bold", "dark red"),
+        ("ok", "dark green,bold", "default"),
+        ("warn", "brown,bold", "default"),
+        ("error", "dark red,bold", "default"),
+        ("footer", "black", "light gray"),
+        ("footer_key", "dark blue,bold", "light gray"),
+        ("footer_ok", "dark green,bold", "light gray"),
+        ("footer_error", "dark red,bold", "light gray"),
+        ("modal_bg", "black", "light gray"),
+        ("modal_border", "dark blue", "light gray"),
+        ("modal_header", "dark blue,bold", "light gray"),
+        ("modal_item", "black", "light gray"),
+        ("modal_focus", "white,bold", "dark blue"),
+        ("modal_key", "dark red,bold", "light gray"),
+        ("modal_desc", "black", "light gray"),
+        ("modal_muted", "dark gray", "light gray"),
+        ("modal_ok", "dark green,bold", "light gray"),
+        ("modal_warn", "brown,bold", "light gray"),
+    ],
+    # Legacy alias kept for older configs that used the "monochrome" name.
     "monochrome": [
         ("body", "default", "default"),
         ("sidebar", "default", "default"),
@@ -135,14 +175,69 @@ def _palette_attr_names() -> set[str]:
     return {attr for entries in PALETTES.values() for attr, _, _ in entries}
 
 
+def _apply_theme_overrides(
+    palette: list[PaletteEntry],
+    overrides: dict[str, str | None],
+) -> list[PaletteEntry]:
+    """Apply [theme] color overrides to a palette by display-attribute name."""
+
+    def with_weights(base: str, color: str) -> str:
+        weights = [
+            part.strip()
+            for part in base.split(",")
+            if part.strip() in ("bold", "underline", "standout", "blink", "italics")
+        ]
+        return ",".join([color, *weights]) if weights else color
+
+    attr_map = {
+        "border": ("card_border", "modal_border"),
+        "accent": (
+            "sidebar_title",
+            "sidebar_focus",
+            "card_title",
+            "key",
+            "modal_header",
+            "modal_focus",
+        ),
+        "ok": ("ok", "footer_ok", "modal_ok"),
+        "warn": ("warn", "modal_warn", "bar_warn"),
+        "err": ("error", "footer_error", "bar_crit"),
+        "muted": ("muted", "modal_muted", "modal_desc"),
+    }
+    selected_attrs = ("sidebar_focus", "row_focus", "selected", "modal_focus")
+
+    by_attr = {attr: (fg, bg) for attr, fg, bg in palette}
+
+    for override_name, attr_names in attr_map.items():
+        color = overrides.get(override_name)
+        if not color:
+            continue
+        for attr in attr_names:
+            base_fg, base_bg = by_attr.get(attr, (color, "default"))
+            by_attr[attr] = (with_weights(base_fg, color), base_bg)
+
+    selected_fg = overrides.get("selected_fg")
+    selected_bg = overrides.get("selected_bg")
+    if selected_fg or selected_bg:
+        for attr in selected_attrs:
+            base_fg, base_bg = by_attr.get(attr, ("white", "black"))
+            if selected_fg:
+                base_fg = with_weights(base_fg, selected_fg)
+            if selected_bg:
+                base_bg = selected_bg
+            by_attr[attr] = (base_fg, base_bg)
+
+    return [(attr, fg, bg) for attr, (fg, bg) in by_attr.items()]
+
+
 def build_focus_map(focus_attr: str = "selected") -> dict[str | None, str]:
     """Build a focus map that keeps progress bars readable on the selected row.
 
     Text and container attributes collapse onto *focus_attr* so the focused row
     renders on one uniform inverse background. Progress-bar segments are the
     exception: filled segments keep their normal colour coding, while the empty
-    track switches to the dark ``bar_normal_focus`` style so the filled and
-    empty portions stay clearly separated inside the selection bar.
+    track switches to the contrasting ``bar_normal_focus`` style so the filled
+    and empty portions stay clearly separated inside the selection bar.
     """
     names = _palette_attr_names()
     names.add(focus_attr)
@@ -155,6 +250,21 @@ def build_focus_map(focus_attr: str = "selected") -> dict[str | None, str]:
     return focus_map
 
 
-def get_palette(theme_name: str = "default") -> list[PaletteEntry]:
-    """Return the urwid palette list for the configured theme."""
-    return PALETTES.get(theme_name.lower(), PALETTES["default"])
+def get_palette(
+    theme_name: str = "dark",
+    *,
+    overrides: dict[str, str | None] | None = None,
+) -> list[PaletteEntry]:
+    """Return the urwid palette for a preset, with optional color overrides."""
+    palette = PALETTES.get(str(theme_name).lower(), PALETTES["dark"])
+    if not overrides:
+        return palette
+    return _apply_theme_overrides(palette, overrides)
+
+
+def theme_overrides(theme_config: object) -> dict[str, str | None]:
+    """Extract the override mapping from a ThemeConfig instance."""
+    return {
+        key: getattr(theme_config, key, None)
+        for key in ("border", "accent", "ok", "warn", "err", "muted", "selected_bg", "selected_fg")
+    }

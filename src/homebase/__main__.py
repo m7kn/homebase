@@ -1,10 +1,17 @@
 """CLI entry point for homebase."""
 
 import argparse
+from importlib.metadata import PackageNotFoundError, version as package_version
+from pathlib import Path
 import sys
 
-from homebase import __version__
-from homebase.config import AppConfig, load_config
+from homebase.config import (
+    AppConfig,
+    load_config,
+    render_default_config,
+    resolve_config_path,
+    view_id_for_name,
+)
 from homebase.core import (
     actions,
     compute,
@@ -12,6 +19,7 @@ from homebase.core import (
     environment,
     network,
     places,
+    runner,
     services,
     storage,
     system_info,
@@ -19,19 +27,37 @@ from homebase.core import (
 from homebase.ui.app import run_app
 
 
-def _format_bytes(num_bytes: int | None) -> str:
+def _detect_version() -> str:
+    """Resolve the installed version, with a safe fallback for one-file builds."""
+    try:
+        return package_version("homebase")
+    except PackageNotFoundError:
+        return "0.1.0"
+
+
+__version__ = _detect_version()
+
+
+def _format_bytes(num_bytes: int | None, *, unit_system: str = "binary") -> str:
     if num_bytes is None:
         return "N/A"
     value = float(num_bytes)
-    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-        if value < 1024.0 or unit == "TiB":
+    step = 1000.0 if unit_system == "decimal" else 1024.0
+    units = (
+        ("B", "KB", "MB", "GB", "TB")
+        if unit_system == "decimal"
+        else ("B", "KiB", "MiB", "GiB", "TiB")
+    )
+    for unit in units:
+        if value < step or unit == units[-1]:
             return f"{value:.1f} {unit}"
-        value /= 1024.0
+        value /= step
     return f"{num_bytes} B"
 
 
 def _run_check_core(config: AppConfig) -> int:
     """Execute every core collector on the live system and print a summary."""
+    unit_system = config.compute.unit_system
     print(f"homebase v{__version__} - Core Collector Verification")
     print("=" * 56)
 
@@ -43,7 +69,8 @@ def _run_check_core(config: AppConfig) -> int:
     )
 
     stor = storage.get_storage_data(
-        show_system_mounts=config.general.show_system_mounts,
+        config=config.storage,
+        include_smart=True,
         force_smart=True,
     )
     print(
@@ -52,25 +79,28 @@ def _run_check_core(config: AppConfig) -> int:
     )
     for dev in stor.devices:
         print(
-            f"  - {dev.name} ({dev.dev_type}) size={_format_bytes(dev.size_bytes)} "
+            f"  - {dev.name} ({dev.dev_type}) size={_format_bytes(dev.size_bytes, unit_system=unit_system)} "
             f"tran={dev.transport} smart={dev.smart_status} children={len(dev.children)}"
         )
 
-    comp = compute.get_compute_data(force_static=True)
+    comp = compute.get_compute_data(force_static=True, config=config.compute)
     print(
         f"[ComputeInfo] cpu={comp.cpu.model!r} "
         f"cores={comp.cpu.physical_cores}P/{comp.cpu.logical_cores}L "
         f"usage={comp.cpu.usage_percent}% load={comp.cpu.load_avg}"
     )
     print(
-        f"  memory={_format_bytes(comp.memory.used_bytes)}/{_format_bytes(comp.memory.total_bytes)} "
-        f"swap={_format_bytes(comp.memory.swap_used_bytes)}/{_format_bytes(comp.memory.swap_total_bytes)}"
+        f"  memory={_format_bytes(comp.memory.used_bytes, unit_system=unit_system)}"
+        f"/{_format_bytes(comp.memory.total_bytes, unit_system=unit_system)} "
+        f"swap={_format_bytes(comp.memory.swap_used_bytes, unit_system=unit_system)}"
+        f"/{_format_bytes(comp.memory.swap_total_bytes, unit_system=unit_system)}"
     )
     print(f"  gpus={len(comp.gpus)} sensors={len(comp.sensors)}")
     for gpu in comp.gpus:
         print(
             f"    * GPU: {gpu.name} driver={gpu.driver} "
-            f"vram={_format_bytes(gpu.vram_used_bytes)}/{_format_bytes(gpu.vram_total_bytes)} "
+            f"vram={_format_bytes(gpu.vram_used_bytes, unit_system=unit_system)}"
+            f"/{_format_bytes(gpu.vram_total_bytes, unit_system=unit_system)} "
             f"temp={gpu.temp_celsius}"
         )
 
@@ -80,7 +110,7 @@ def _run_check_core(config: AppConfig) -> int:
         f"pci={len(dev_info.pci_devices)} usb={len(dev_info.usb_devices)}"
     )
 
-    net = network.get_network_data()
+    net = network.get_network_data(config.network)
     print(
         f"[NetworkData] interfaces={len(net.interfaces)} "
         f"gateway={net.default_gateway} dns={list(net.dns_servers)} shares={len(net.shares)}"
@@ -91,14 +121,14 @@ def _run_check_core(config: AppConfig) -> int:
             f"ipv4={list(iface.ipv4_addrs)}"
         )
 
-    svc = services.get_services_data()
+    svc = services.get_services_data(config.services)
     print(
         f"[ServicesInfo] systemd={svc.system_state} "
         f"failed_units={len(svc.failed_units)} "
         f"running_services={len(svc.running_services)}"
     )
 
-    env = environment.get_environment_data()
+    env = environment.get_environment_data(config.environment)
     print(
         f"[EnvironmentInfo] os={env.os_name!r} kernel={env.kernel} "
         f"uptime={env.uptime_seconds}s desktop={env.desktop} session={env.session_type} "
@@ -110,11 +140,16 @@ def _run_check_core(config: AppConfig) -> int:
     existing_places = sum(1 for item in place_items if item.exists)
     print(f"[Places] total={len(place_items)} existing={existing_places}")
     for place in place_items:
-        status = _format_bytes(place.avail_bytes) + " free" if place.exists else "missing"
+        status = (
+            _format_bytes(place.avail_bytes, unit_system=unit_system) + " free"
+            if place.exists
+            else "missing"
+        )
         print(f"  - {place.name}: {place.path} ({status})")
 
     overview = system_info.get_overview_data(
-        show_system_mounts=config.general.show_system_mounts,
+        config=config,
+        show_system_mounts=False,
         force_static=False,
     )
     print(
@@ -129,6 +164,25 @@ def _run_check_core(config: AppConfig) -> int:
 
     print("=" * 56)
     print("All core collectors executed cleanly.")
+    return 0
+
+
+def _init_config(path: Path, *, force: bool) -> int:
+    """Create the config file from the default template."""
+    if path.is_file() and not force:
+        print(
+            f"Config already exists: {path}\n"
+            "Refusing to overwrite. Use --force to replace it.",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(render_default_config(), encoding="utf-8")
+    except OSError as exc:
+        print(f"Failed to write config: {exc}", file=sys.stderr)
+        return 1
+    print(f"Wrote default configuration to {path}")
     return 0
 
 
@@ -149,6 +203,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to TOML configuration file",
     )
     parser.add_argument(
+        "--init-config",
+        action="store_true",
+        help="Write the default config template to the config path and exit",
+    )
+    parser.add_argument(
+        "--print-config",
+        action="store_true",
+        help="Print the default config template to stdout and exit",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite an existing config file when used with --init-config",
+    )
+    parser.add_argument(
         "--category",
         type=int,
         choices=range(1, 9),
@@ -166,13 +235,33 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    config = load_config(args.config)
+
+    if args.print_config:
+        sys.stdout.write(render_default_config())
+        return 0
+
+    if args.init_config:
+        return _init_config(resolve_config_path(args.config), force=args.force)
+
+    config, warning = load_config(args.config)
+    runner.set_default_timeout(config.general.command_timeout)
+
+    if warning:
+        print(f"warning: {warning}", file=sys.stderr)
 
     if args.check_core:
         return _run_check_core(config)
 
-    initial_category = args.category if args.category is not None else config.general.default_category
-    return run_app(config=config, initial_category=initial_category)
+    initial_category = (
+        args.category
+        if args.category is not None
+        else view_id_for_name(config.general.default_view)
+    )
+    return run_app(
+        config=config,
+        initial_category=initial_category,
+        warning=warning,
+    )
 
 
 if __name__ == "__main__":

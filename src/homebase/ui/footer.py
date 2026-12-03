@@ -8,11 +8,17 @@ import urwid
 from homebase.strings import Strings
 
 _POWER_OFF_HINT = re.compile(r"\s*\[P\]\s*Power-off\s*")
+_UNMOUNT_HINT = re.compile(r"\s*\[u\]\s*Unmount\s*")
 
 
 def _strip_power_off_hint(text: str) -> str:
     """Remove the [P] Power-off hint while preserving remaining spacing."""
     return _POWER_OFF_HINT.sub("  ", text).strip()
+
+
+def _strip_unmount_hint(text: str) -> str:
+    """Remove the [u] Unmount hint while preserving remaining spacing."""
+    return _UNMOUNT_HINT.sub("  ", text).strip()
 
 
 def _format_hint_markup(text: str) -> list[tuple[str, str] | str]:
@@ -43,14 +49,19 @@ class Footer(urwid.WidgetWrap):
 
     STATUS_DURATION_SECONDS = 2.5
 
-    def __init__(self, strings: Strings) -> None:
+    def __init__(self, strings: Strings, *, show_hints: bool = True) -> None:
         self._strings = strings
+        self._show_hints = show_hints
         self._current_hints = strings.footer.menu_hints
+        self._warning: str | None = None
         self._alarm_handle: Any = None
 
-        self._left_text = urwid.Text(_format_hint_markup(self._current_hints), wrap="clip")
+        self._left_text = urwid.Text(
+            _format_hint_markup(self._current_hints) if show_hints else "",
+            wrap="clip",
+        )
         self._right_text = urwid.Text(
-            _format_hint_markup(strings.footer.global_hints),
+            _format_hint_markup(strings.footer.global_hints) if show_hints else "",
             align="right",
             wrap="clip",
         )
@@ -61,14 +72,17 @@ class Footer(urwid.WidgetWrap):
                 ("pack", urwid.Padding(self._right_text, left=1, right=1)),
             ]
         )
+        self._columns = cols
         super().__init__(urwid.AttrMap(cols, "footer"))
 
-    def set_hints(self, hints: str, *, allow_power_off: bool = True) -> None:
+    def set_hints(self, hints: str, *, allow_power_off: bool = True, allow_unmount: bool = True) -> None:
         """Update persistent left-side contextual hints."""
         if not allow_power_off:
             hints = _strip_power_off_hint(hints)
+        if not allow_unmount:
+            hints = _strip_unmount_hint(hints)
         self._current_hints = hints
-        if self._alarm_handle is None:
+        if self._alarm_handle is None and self._show_hints and not self._warning:
             self._left_text.set_text(_format_hint_markup(hints))
 
     def show_status(
@@ -99,4 +113,14 @@ class Footer(urwid.WidgetWrap):
 
     def _on_alarm_clear(self, _loop: urwid.MainLoop, _user_data: Any) -> None:
         self._alarm_handle = None
-        self._left_text.set_text(_format_hint_markup(self._current_hints))
+        if self._warning:
+            self._left_text.set_text(("footer_error", self._warning))
+        else:
+            self._left_text.set_text(
+                _format_hint_markup(self._current_hints) if self._show_hints else ""
+            )
+
+    def show_warning(self, message: str) -> None:
+        """Show a persistent configuration warning in the footer."""
+        self._warning = message
+        self._left_text.set_text(("footer_error", message))

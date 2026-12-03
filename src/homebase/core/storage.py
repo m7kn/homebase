@@ -3,13 +3,13 @@
 import os
 from typing import Any
 
+from homebase.config import StorageConfig
 from homebase.core.runner import CommandResult, run_command, run_json
 from homebase.models import ActionResult, BlockDevice, StorageData
 
 _SMART_CACHE: dict[str, str] = {}
 
-_HIDDEN_MOUNT_PREFIXES = ("/boot", "/snap")
-_HIDDEN_FSTYPES = frozenset({"squashfs", "tmpfs", "devtmpfs", "overlay"})
+_BASE_HIDDEN_FSTYPES = frozenset({"tmpfs", "devtmpfs", "overlay"})
 
 
 def _to_int(value: Any, default: int = 0) -> int:
@@ -95,21 +95,48 @@ def _get_smart_status(kname: str, dev_type: str, *, force_refresh: bool = False)
     return status
 
 
+def _matches_mountpoint(mountpoint: str, candidate: str) -> bool:
+    """Match an exact mountpoint or a path nested beneath it."""
+    if not candidate:
+        return False
+    candidate = candidate.rstrip("/") or "/"
+    if mountpoint == candidate:
+        return True
+    return mountpoint.startswith(candidate + "/")
+
+
 def _is_hidden_device(
     kname: str,
     dev_type: str,
     fstype: str | None,
     mountpoint: str | None,
+    filters: StorageConfig,
 ) -> bool:
-    if dev_type == "loop" or kname.startswith(("loop", "zram", "ram")):
+    if filters.hide_loop_devices and (dev_type == "loop" or kname.startswith("loop")):
         return True
-    if fstype in _HIDDEN_FSTYPES:
+    if filters.hide_zram and (dev_type == "zram" or kname.startswith("zram")):
         return True
+    if dev_type == "ram":
+        return True
+    if fstype is not None:
+        hidden = {item.lower() for item in filters.excluded_fstypes}
+        if fstype.lower() in hidden or fstype.lower() in _BASE_HIDDEN_FSTYPES:
+            return True
     if mountpoint:
-        for prefix in _HIDDEN_MOUNT_PREFIXES:
-            if mountpoint == prefix or mountpoint.startswith(prefix + "/"):
+        for excluded in filters.excluded_mountpoints:
+            if _matches_mountpoint(mountpoint, excluded):
+                return True
+        for prefix in ("/boot", "/snap"):
+            if _matches_mountpoint(mountpoint, prefix):
                 return True
     return False
+
+
+def is_protected_mountpoint(mountpoint: str | None, filters: StorageConfig) -> bool:
+    """Return True when a mountpoint is protected from unmount actions."""
+    if not mountpoint:
+        return False
+    return any(_matches_mountpoint(mountpoint, item) for item in filters.protected_mountpoints)
 
 
 def _parse_block_node(
@@ -119,6 +146,7 @@ def _parse_block_node(
     show_system_mounts: bool,
     include_smart: bool,
     force_smart: bool,
+    filters: StorageConfig,
     parent_kname: str | None = None,
 ) -> BlockDevice | None:
     name = str(node.get("name") or "")
@@ -137,7 +165,9 @@ def _parse_block_node(
         if isinstance(fm_fs, str) and fm_fs:
             fstype = fm_fs
 
-    if not show_system_mounts and _is_hidden_device(kname, dev_type, fstype, mountpoint):
+    if not show_system_mounts and _is_hidden_device(
+        kname, dev_type, fstype, mountpoint, filters
+    ):
         return None
 
     raw_children = node.get("children")
@@ -151,6 +181,7 @@ def _parse_block_node(
                     show_system_mounts=show_system_mounts,
                     include_smart=include_smart,
                     force_smart=force_smart,
+                    filters=filters,
                     parent_kname=kname,
                 )
                 if parsed is not None:
@@ -227,11 +258,13 @@ def _collect_unmounted(devices: tuple[BlockDevice, ...], out: list[BlockDevice])
 
 def get_storage_data(
     *,
+    config: StorageConfig | None = None,
     show_system_mounts: bool = False,
     include_smart: bool = True,
     force_smart: bool = False,
 ) -> StorageData:
     """Collect hierarchical block devices, mountpoints, usage, and SMART health."""
+    filters = config if config is not None else StorageConfig()
     cmd = [
         "lsblk",
         "-J",
@@ -257,6 +290,7 @@ def get_storage_data(
                 show_system_mounts=show_system_mounts,
                 include_smart=include_smart,
                 force_smart=force_smart,
+                filters=filters,
             )
             if parsed is not None:
                 devices.append(parsed)

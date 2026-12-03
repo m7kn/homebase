@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import urwid
 
+from homebase.config import AppConfig
 from homebase.core import devices
 from homebase.models import DevicesInfo, PciDevice, UsbDevice
 from homebase.strings import Strings
@@ -14,8 +15,13 @@ from homebase.ui.widgets import Card, SelectableRow, UsageBar, normalize_shortcu
 class DevicesView(BaseView):
     """Connected peripherals, bus devices, and battery status view."""
 
-    def __init__(self, strings: Strings, callbacks: ViewCallbacks) -> None:
-        super().__init__(strings, callbacks)
+    def __init__(
+        self,
+        strings: Strings,
+        callbacks: ViewCallbacks,
+        config: AppConfig | None = None,
+    ) -> None:
+        super().__init__(strings, callbacks, config)
         self._data: DevicesInfo | None = None
 
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:

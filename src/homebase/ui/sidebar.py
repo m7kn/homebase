@@ -56,9 +56,11 @@ class Sidebar(urwid.WidgetWrap):
         *,
         initial_category: int = 1,
         on_select: Callable[[int], None] | None = None,
+        full_width: int = SIDEBAR_FULL_WIDTH,
     ) -> None:
         self._strings = strings
         self._on_select = on_select
+        self._full_width = max(SIDEBAR_COMPACT_WIDTH, int(full_width))
         self._compact = False
         self._suppress_signal = False
         self._active_category = max(1, min(8, initial_category))
@@ -108,7 +110,7 @@ class Sidebar(urwid.WidgetWrap):
 
     @property
     def preferred_width(self) -> int:
-        return SIDEBAR_COMPACT_WIDTH if self._compact else SIDEBAR_FULL_WIDTH
+        return SIDEBAR_COMPACT_WIDTH if self._compact else self._full_width
 
     def set_compact(self, compact: bool) -> bool:
         """Toggle compact layout; returns True if mode changed."""

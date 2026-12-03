@@ -5,6 +5,7 @@ from typing import Protocol
 
 import urwid
 
+from homebase.config import AppConfig
 from homebase.core import storage
 from homebase.models import ActionResult, BlockDevice
 from homebase.strings import Strings
@@ -22,14 +23,22 @@ class ViewCallbacks(Protocol):
     def open_unit_modal(self, unit_name: str) -> None: ...
     def on_view_focus_changed(self) -> None: ...
     def perform_storage_action(self, action: str, kname: str) -> ActionResult: ...
+    def is_unmount_protected(self, mountpoint: str | None) -> bool: ...
+    def request_confirmation(self, question: str, on_confirm: Callable[[], None]) -> None: ...
 
 
 class BaseView(urwid.WidgetWrap):
     """Scrollable ListBox-based view with focus preservation and hint reporting."""
 
-    def __init__(self, strings: Strings, callbacks: ViewCallbacks) -> None:
+    def __init__(
+        self,
+        strings: Strings,
+        callbacks: ViewCallbacks,
+        config: AppConfig | None = None,
+    ) -> None:
         self._strings = strings
         self._callbacks = callbacks
+        self._config = config if config is not None else AppConfig()
         self._walker = urwid.SimpleFocusListWalker([])
         self._listbox = VimListBox(self._walker)
         self._suppress_focus_signal = False
@@ -108,6 +117,22 @@ class BaseView(urwid.WidgetWrap):
         return []
 
 
+def _run_power_off(disk: str, dev: BlockDevice, callbacks: ViewCallbacks, strings: Strings) -> None:
+    res = storage.power_off_device(
+        disk,
+        hotplug=dev.hotplug,
+        removable=dev.removable,
+    )
+    if res.success:
+        callbacks.show_status(strings.status.power_off_success.format(device=f"/dev/{disk}"))
+    else:
+        callbacks.show_status(
+            strings.status.action_failed.format(action=strings.modals.act_power_off, reason=res.message),
+            is_error=True,
+        )
+    callbacks.refresh_active(force_static=False)
+
+
 def handle_block_device_key(
     dev: BlockDevice,
     key: str,
@@ -126,26 +151,26 @@ def handle_block_device_key(
     if key == "u":
         if dev.mountpoint is None:
             return False
-        callbacks.perform_storage_action("unmount", dev.kname)
+        if callbacks.is_unmount_protected(dev.mountpoint):
+            callbacks.show_status(
+                strings.status.unmount_protected.format(target=dev.mountpoint),
+                is_error=True,
+            )
+            return True
+        callbacks.request_confirmation(
+            strings.modals.confirm_unmount.format(target=dev.mountpoint),
+            lambda: callbacks.perform_storage_action("unmount", dev.kname),
+        )
         return True
 
     if key == "p":
         if not storage.can_power_off(dev):
             return True
         disk = dev.pkname or dev.kname
-        res = storage.power_off_device(
-            disk,
-            hotplug=dev.hotplug,
-            removable=dev.removable,
+        callbacks.request_confirmation(
+            strings.modals.confirm_power_off.format(target=f"/dev/{disk}"),
+            lambda: _run_power_off(disk, dev, callbacks, strings),
         )
-        if res.success:
-            callbacks.show_status(strings.status.power_off_success.format(device=f"/dev/{disk}"))
-        else:
-            callbacks.show_status(
-                strings.status.action_failed.format(action=strings.modals.act_power_off, reason=res.message),
-                is_error=True,
-            )
-        callbacks.refresh_active(force_static=False)
         return True
 
     if key == "c":
@@ -185,9 +210,10 @@ def get_block_device_actions(
             (strings.modals.act_mount, "m", lambda: handle_block_device_key(dev, "m", callbacks, strings))
         )
     if dev.mountpoint is not None:
-        actions_list.append(
-            (strings.modals.act_unmount, "u", lambda: handle_block_device_key(dev, "u", callbacks, strings))
-        )
+        if not callbacks.is_unmount_protected(dev.mountpoint):
+            actions_list.append(
+                (strings.modals.act_unmount, "u", lambda: handle_block_device_key(dev, "u", callbacks, strings))
+            )
         actions_list.append(
             (strings.modals.act_open_fm, "o", lambda: handle_block_device_key(dev, "o", callbacks, strings))
         )

@@ -256,6 +256,60 @@ def build_unit_status_modal(
     )
 
 
+class _ConfirmItem(urwid.WidgetWrap):
+    """Selectable Yes/No entry inside the confirmation modal."""
+
+    def __init__(self, label: str, callback: Callable[[], None]) -> None:
+        self.callback = callback
+        super().__init__(
+            urwid.AttrMap(
+                urwid.Text(f" {label}"),
+                "modal_item",
+                build_focus_map("modal_focus"),
+            )
+        )
+
+    def selectable(self) -> bool:
+        return True
+
+    def keypress(self, size: tuple[int, ...] | tuple[()], key: str) -> str | None:
+        return key
+
+
+def build_confirm_modal(
+    strings: Strings,
+    question: str,
+    *,
+    on_confirm: Callable[[], None],
+    on_close: Callable[[], None],
+) -> ModalDialog:
+    """Build a Yes/No confirmation modal for destructive storage actions."""
+    items: list[urwid.Widget] = [
+        urwid.AttrMap(urwid.Text(("modal_desc", question), wrap="clip"), "modal_bg"),
+        urwid.Divider(" "),
+        _ConfirmItem(strings.modals.confirm_yes, on_confirm),
+        _ConfirmItem(strings.modals.confirm_no, on_close),
+    ]
+    walker = urwid.SimpleFocusListWalker(items)
+    walker.set_focus(2)
+    listbox = VimListBox(walker)
+
+    def _activate(focused: urwid.Widget | None) -> None:
+        if isinstance(focused, _ConfirmItem):
+            focused.callback()
+
+    return ModalDialog(
+        strings.modals.confirm_title,
+        listbox,
+        strings.modals.close_hint,
+        width=54,
+        desired_rows=len(items) + 6,
+        on_close=on_close,
+        close_keys=("esc", "n", "q"),
+        on_activate=_activate,
+    )
+
+
 class _ContentSizedOverlay(urwid.Overlay):
     """Center a modal and clamp its size to the available terminal space."""
 

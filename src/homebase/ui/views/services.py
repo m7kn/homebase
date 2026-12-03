@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import urwid
 
+from homebase.config import AppConfig
 from homebase.core import services
 from homebase.models import ServicesInfo, SystemdUnit
 from homebase.strings import Strings
@@ -14,12 +15,17 @@ from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, normalize_shor
 class ServicesView(BaseView):
     """Systemd system state and unit health inspector."""
 
-    def __init__(self, strings: Strings, callbacks: ViewCallbacks) -> None:
-        super().__init__(strings, callbacks)
+    def __init__(
+        self,
+        strings: Strings,
+        callbacks: ViewCallbacks,
+        config: AppConfig | None = None,
+    ) -> None:
+        super().__init__(strings, callbacks, config)
         self._data: ServicesInfo | None = None
 
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
-        self._data = services.get_services_data()
+        self._data = services.get_services_data(self._config.services)
         self._rebuild()
 
     def _build_systemd_card(self, data: ServicesInfo) -> Card:
@@ -118,8 +124,9 @@ class ServicesView(BaseView):
         cards: list[urwid.Widget] = [
             self._build_systemd_card(self._data),
             self._build_failed_units_card(self._data),
-            self._build_running_services_card(self._data),
         ]
+        if self._config.services.show_running:
+            cards.append(self._build_running_services_card(self._data))
         self._replace_items(cards)
 
     def handle_key(self, key: str) -> bool:

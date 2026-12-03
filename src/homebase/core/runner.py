@@ -4,9 +4,32 @@ from dataclasses import dataclass
 import json
 import shutil
 import subprocess
+import threading
 from typing import Any
 
-DEFAULT_TIMEOUT: float = 1.5
+DEFAULT_TIMEOUT: float = 2.0
+_UNSET: object = object()
+
+
+_TIMEOUT_LOCK = threading.Lock()
+
+
+def get_default_timeout() -> float:
+    """Return the current process-wide default command timeout."""
+    with _TIMEOUT_LOCK:
+        return DEFAULT_TIMEOUT
+
+
+def set_default_timeout(seconds: float) -> None:
+    """Set the global default timeout for external commands (config-driven)."""
+    global DEFAULT_TIMEOUT
+    try:
+        value = float(seconds)
+    except (TypeError, ValueError):
+        return
+    if value > 0:
+        with _TIMEOUT_LOCK:
+            DEFAULT_TIMEOUT = value
 
 
 @dataclass(frozen=True)
@@ -30,10 +53,12 @@ def check_tool(executable: str) -> str | None:
 def run_command(
     args: list[str] | tuple[str, ...],
     *,
-    timeout: float | None = DEFAULT_TIMEOUT,
+    timeout: float | None | object = _UNSET,
     input_text: str | None = None,
 ) -> CommandResult:
     """Run an external command safely with executable lookup and timeout."""
+    if timeout is _UNSET:
+        timeout = get_default_timeout()
     if not args:
         return CommandResult(
             ok=False,
@@ -96,7 +121,7 @@ def run_command(
 def run_json(
     args: list[str] | tuple[str, ...],
     *,
-    timeout: float = DEFAULT_TIMEOUT,
+    timeout: float | None | object = _UNSET,
 ) -> tuple[Any | None, CommandResult]:
     """Run an external command and parse stdout as JSON safely."""
     res = run_command(args, timeout=timeout)

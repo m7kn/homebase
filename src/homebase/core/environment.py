@@ -3,11 +3,13 @@
 import os
 import sys
 
+from homebase.config import EnvironmentConfig
 from homebase.core import system_info
 from homebase.models import EnvironmentInfo
 
 _MISSING = "—"
-_MASK = "••••••••"
+MASKED_VALUE = "••••••••"
+_MASK = MASKED_VALUE
 
 _ALWAYS_KEY_VARIABLES: tuple[str, ...] = (
     "LANG",
@@ -36,24 +38,19 @@ _OPTIONAL_KEY_VARIABLES: tuple[str, ...] = (
     "OLLAMA_HOST",
 )
 
-_SENSITIVE_MARKERS: tuple[str, ...] = (
-    "KEY",
-    "SECRET",
-    "TOKEN",
-    "PASSWORD",
-    "PASS",
-    "AUTH",
-    "CREDENTIAL",
-)
+def _active_patterns(config: EnvironmentConfig) -> tuple[str, ...]:
+    return tuple(p for p in config.sensitive_patterns if p)
 
 
-def _is_sensitive(name: str) -> bool:
+def _is_sensitive(name: str, config: EnvironmentConfig) -> bool:
     """Return True when a variable name looks like it holds a secret."""
+    if name in config.unmasked_whitelist:
+        return False
     upper = name.upper()
-    return any(marker in upper for marker in _SENSITIVE_MARKERS)
+    return any(marker.upper() in upper for marker in _active_patterns(config))
 
 
-def _collect_key_variables() -> list[tuple[str, str]]:
+def _collect_key_variables(config: EnvironmentConfig) -> list[tuple[str, str]]:
     """Return always-present key variables first, then optional ones that are set."""
     items: list[tuple[str, str]] = [
         (name, os.environ.get(name) or _MISSING) for name in _ALWAYS_KEY_VARIABLES
@@ -62,6 +59,11 @@ def _collect_key_variables() -> list[tuple[str, str]]:
         value = os.environ.get(name)
         if value:
             items.append((name, value))
+    seen = {name.upper() for name, _ in items}
+    for name in config.extra_key_variables:
+        if name and name.upper() not in seen:
+            items.append((name, os.environ.get(name) or _MISSING))
+            seen.add(name.upper())
     return items
 
 
@@ -75,19 +77,22 @@ def _collect_path_entries() -> list[tuple[str, bool]]:
     ]
 
 
-def _collect_all_variables() -> list[tuple[str, str]]:
+def _collect_all_variables(config: EnvironmentConfig) -> list[tuple[str, str]]:
     """Return every variable sorted by name, masking sensitive values, PATH excluded."""
     items: list[tuple[str, str]] = []
     for name in sorted(os.environ):
         if name == "PATH":
             continue
         value = os.environ[name]
-        items.append((name, _MASK if _is_sensitive(name) else value))
+        items.append(
+            (name, _MASK if config.mask_sensitive and _is_sensitive(name, config) else value)
+        )
     return items
 
 
-def get_environment_data() -> EnvironmentInfo:
+def get_environment_data(config: EnvironmentConfig | None = None) -> EnvironmentInfo:
     """Collect OS/kernel identity, uptime, desktop session, tooling, and environment."""
+    filters = config if config is not None else EnvironmentConfig()
     host = system_info.get_host_info()
     path_entries = _collect_path_entries()
 
@@ -101,7 +106,7 @@ def get_environment_data() -> EnvironmentInfo:
         editor=os.environ.get("EDITOR") or os.environ.get("VISUAL") or "none",
         terminal=os.environ.get("TERMINAL") or os.environ.get("TERM") or "unknown",
         python_version=sys.version.split()[0],
-        key_variables=_collect_key_variables(),
+        key_variables=_collect_key_variables(filters),
         path_entries=path_entries,
-        all_variables=_collect_all_variables(),
+        all_variables=_collect_all_variables(filters),
     )

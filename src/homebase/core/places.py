@@ -4,7 +4,7 @@ import getpass
 import os
 from pathlib import Path
 
-from homebase.config import PlaceConfig
+from homebase.config import PlacesConfig
 from homebase.core.runner import check_tool, run_command
 from homebase.models import PlaceItem
 
@@ -72,8 +72,9 @@ def _stat_place(name: str, raw_path: str) -> PlaceItem:
     )
 
 
-def get_places(custom_places: tuple[PlaceConfig, ...] = ()) -> tuple[PlaceItem, ...]:
+def get_places(config: PlacesConfig | None = None) -> tuple[PlaceItem, ...]:
     """Build quick-access places from defaults, XDG directories, and TOML bookmarks."""
+    filters = config if config is not None else PlacesConfig()
     home_dir = str(Path.home())
     user = os.environ.get("USER") or ""
     if not user:
@@ -82,29 +83,31 @@ def get_places(custom_places: tuple[PlaceConfig, ...] = ()) -> tuple[PlaceItem, 
         except Exception:
             user = ""
 
-    candidates: list[tuple[str, str]] = [
-        ("Home", home_dir),
-        ("Root", "/"),
-    ]
+    candidates: list[tuple[str, str]] = []
+    if filters.show_defaults:
+        candidates.extend([
+            ("Home", home_dir),
+            ("Root", "/"),
+        ])
 
-    user_dirs = _parse_user_dirs()
-    for label, xdg_key, cli_name in _XDG_KEYS:
-        resolved = _resolve_xdg_dir(user_dirs, xdg_key, cli_name)
-        if resolved:
-            candidates.append((label, resolved))
+        user_dirs = _parse_user_dirs()
+        for label, xdg_key, cli_name in _XDG_KEYS:
+            resolved = _resolve_xdg_dir(user_dirs, xdg_key, cli_name)
+            if resolved:
+                candidates.append((label, resolved))
 
-    candidates.extend([
-        ("Mounts (/mnt)", "/mnt"),
-        ("Media (/media)", "/media"),
-    ])
-    if user:
-        candidates.append((f"User Media (/run/media/{user})", f"/run/media/{user}"))
-    candidates.extend([
-        ("System Config (/etc)", "/etc"),
-        ("User Config (~/.config)", str(Path.home() / ".config")),
-    ])
+        candidates.extend([
+            ("Mounts (/mnt)", "/mnt"),
+            ("Media (/media)", "/media"),
+        ])
+        if user:
+            candidates.append((f"User Media (/run/media/{user})", f"/run/media/{user}"))
+        candidates.extend([
+            ("System Config (/etc)", "/etc"),
+            ("User Config (~/.config)", str(Path.home() / ".config")),
+        ])
 
-    for custom in custom_places:
+    for custom in filters.custom:
         candidates.append((custom.name, custom.path))
 
     seen_paths: set[str] = set()
@@ -114,6 +117,8 @@ def get_places(custom_places: tuple[PlaceConfig, ...] = ()) -> tuple[PlaceItem, 
         if item.path in seen_paths:
             continue
         seen_paths.add(item.path)
+        if filters.hide_missing and not item.exists:
+            continue
         items.append(item)
 
     return tuple(items)

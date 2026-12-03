@@ -1,5 +1,6 @@
 """Systemd service state and unit health collector."""
 
+from homebase.config import ServicesConfig
 from homebase.core.runner import run_command, run_json
 from homebase.models import ServicesInfo, SystemdUnit
 
@@ -85,20 +86,39 @@ def _query_units(state: str, *, unit_type: str | None = None) -> tuple[SystemdUn
     return _units_from_plain(plain_res.stdout)
 
 
-def _get_failed_units() -> tuple[SystemdUnit, ...]:
-    return _query_units("failed")
+def _get_failed_units(ignored: list[str]) -> tuple[SystemdUnit, ...]:
+    ignored_set = {name.strip() for name in ignored if name.strip()}
+    units = _query_units("failed")
+    if not ignored_set:
+        return units
+    return tuple(unit for unit in units if unit.name not in ignored_set)
 
 
-def _get_running_services() -> tuple[SystemdUnit, ...]:
-    return tuple(sorted(_query_units("running", unit_type="service"), key=lambda u: u.name))
+def _sort_with_pinned(units: tuple[SystemdUnit, ...], pinned: list[str]) -> tuple[SystemdUnit, ...]:
+    by_name = {unit.name: unit for unit in units}
+    ordered: list[SystemdUnit] = []
+    used: set[str] = set()
+    for name in pinned:
+        unit = by_name.get(name.strip())
+        if unit is not None and unit.name not in used:
+            ordered.append(unit)
+            used.add(unit.name)
+    ordered.extend(sorted((u for u in units if u.name not in used), key=lambda u: u.name))
+    return tuple(ordered)
 
 
-def get_services_data() -> ServicesInfo:
+def _get_running_services(pinned: list[str]) -> tuple[SystemdUnit, ...]:
+    return _sort_with_pinned(_query_units("running", unit_type="service"), pinned)
+
+
+def get_services_data(config: ServicesConfig | None = None) -> ServicesInfo:
     """Collect systemd state, failed units, and running services."""
+    filters = config if config is not None else ServicesConfig()
+    running = _get_running_services(filters.pinned_units) if filters.show_running else ()
     return ServicesInfo(
         system_state=_get_systemd_state(),
-        failed_units=_get_failed_units(),
-        running_services=_get_running_services(),
+        failed_units=_get_failed_units(filters.ignored_failed_units),
+        running_services=running,
     )
 
 

@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import urwid
 
+from homebase.config import AppConfig
 from homebase.core import system_info
 from homebase.models import BlockDevice, OverviewData
 from homebase.strings import Strings
@@ -13,7 +14,15 @@ from homebase.ui.views.base import (
     get_block_device_actions,
     handle_block_device_key,
 )
-from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, UsageBar, format_bytes, format_uptime
+from homebase.ui.widgets import (
+    Card,
+    KeyValueRow,
+    SelectableRow,
+    UsageBar,
+    format_bytes,
+    format_temp,
+    format_uptime,
+)
 
 
 def _collect_interactive_drives(devices: tuple[BlockDevice, ...]) -> list[tuple[BlockDevice, bool]]:
@@ -36,12 +45,18 @@ def _collect_interactive_drives(devices: tuple[BlockDevice, ...]) -> list[tuple[
 class OverviewView(BaseView):
     """Default landing dashboard view."""
 
-    def __init__(self, strings: Strings, callbacks: ViewCallbacks) -> None:
-        super().__init__(strings, callbacks)
+    def __init__(
+        self,
+        strings: Strings,
+        callbacks: ViewCallbacks,
+        config: AppConfig | None = None,
+    ) -> None:
+        super().__init__(strings, callbacks, config)
         self._data: OverviewData | None = None
 
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
         self._data = system_info.get_overview_data(
+            config=self._config,
             show_system_mounts=show_system_mounts,
             force_static=force_static,
         )
@@ -82,16 +97,26 @@ class OverviewView(BaseView):
                 pct = dev.use_percent if dev.use_percent is not None else 0.0
                 usage_widget: urwid.Widget = urwid.Columns(
                     [
-                        ("weight", 1, UsageBar(pct)),
+                        (
+                            "weight",
+                            1,
+                            UsageBar(
+                                pct,
+                                warn=self._config.storage.usage_warn,
+                                crit=self._config.storage.usage_crit,
+                            ),
+                        ),
                         ("fixed", 7, urwid.Text(f" {pct:5.1f}%")),
                     ]
                 )
-                size_str = f"{format_bytes(dev.used_bytes)} / {format_bytes(dev.size_bytes)}"
+                size_str = (
+                    f"{self._fmt(dev.used_bytes)} / {self._fmt(dev.size_bytes)}"
+                )
                 mount_str = dev.mountpoint or "—"
                 mount_attr = "value"
             else:
                 usage_widget = urwid.Text(("warn", s.overview.unmounted_badge))
-                size_str = format_bytes(dev.size_bytes)
+                size_str = self._fmt(dev.size_bytes)
                 mount_str = "—"
                 mount_attr = "muted"
 
@@ -108,6 +133,9 @@ class OverviewView(BaseView):
             widgets.append(SelectableRow(row_cols, payload=dev, hint_kind=hint_kind))
 
         return Card(s.overview.drives_card_title, widgets)
+
+    def _fmt(self, value: int | None) -> str:
+        return format_bytes(value, unit_system=self._config.compute.unit_system)
 
     def _build_resources_card(self, data: OverviewData) -> Card:
         s = self._strings
@@ -129,7 +157,15 @@ class OverviewView(BaseView):
             urwid.Columns(
                 [
                     ("fixed", 16, urwid.Text(("key", s.common.util_label))),
-                    ("weight", 1, UsageBar(cpu.usage_percent)),
+                    (
+                        "weight",
+                        1,
+                        UsageBar(
+                            cpu.usage_percent,
+                            warn=self._config.compute.cpu_warn,
+                            crit=self._config.compute.cpu_crit,
+                        ),
+                    ),
                     ("fixed", 8, urwid.Text(f" {cpu.usage_percent:5.1f}%")),
                 ],
                 dividechars=1,
@@ -141,12 +177,20 @@ class OverviewView(BaseView):
             urwid.Columns(
                 [
                     ("fixed", 16, urwid.Text(("key", s.common.memory_label))),
-                    ("weight", 1, UsageBar(mem_pct)),
+                    (
+                        "weight",
+                        1,
+                        UsageBar(
+                            mem_pct,
+                            warn=self._config.compute.ram_warn,
+                            crit=self._config.compute.ram_crit,
+                        ),
+                    ),
                     (
                         "fixed",
                         28,
                         urwid.Text(
-                            f" {mem_pct:5.1f}%  {format_bytes(mem.used_bytes)} / {format_bytes(mem.total_bytes)}"
+                            f" {mem_pct:5.1f}%  {self._fmt(mem.used_bytes)} / {self._fmt(mem.total_bytes)}"
                         ),
                     ),
                 ],
@@ -159,12 +203,20 @@ class OverviewView(BaseView):
                 urwid.Columns(
                     [
                         ("fixed", 16, urwid.Text(("key", s.common.swap_label))),
-                        ("weight", 1, UsageBar(swap_pct)),
+                        (
+                            "weight",
+                            1,
+                            UsageBar(
+                                swap_pct,
+                                warn=self._config.compute.ram_warn,
+                                crit=self._config.compute.ram_crit,
+                            ),
+                        ),
                         (
                             "fixed",
                             28,
                             urwid.Text(
-                                f" {swap_pct:5.1f}%  {format_bytes(mem.swap_used_bytes)} / {format_bytes(mem.swap_total_bytes)}"
+                                f" {swap_pct:5.1f}%  {self._fmt(mem.swap_used_bytes)} / {self._fmt(mem.swap_total_bytes)}"
                             ),
                         ),
                     ],
@@ -176,10 +228,10 @@ class OverviewView(BaseView):
             parts = [gpu.name]
             if gpu.vram_used_bytes is not None and gpu.vram_total_bytes is not None:
                 parts.append(
-                    f"{s.common.vram_label}: {format_bytes(gpu.vram_used_bytes)} / {format_bytes(gpu.vram_total_bytes)}"
+                    f"{s.common.vram_label}: {self._fmt(gpu.vram_used_bytes)} / {self._fmt(gpu.vram_total_bytes)}"
                 )
             if gpu.temp_celsius is not None:
-                parts.append(f"{gpu.temp_celsius:.0f}°C")
+                parts.append(format_temp(gpu.temp_celsius, temp_unit=self._config.compute.temp_unit))
             widgets.append(KeyValueRow(s.common.gpu_label, "  |  ".join(parts)))
 
         return Card(s.overview.resources_card_title, widgets)

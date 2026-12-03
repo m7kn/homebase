@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import urwid
 
+from homebase.config import AppConfig
 from homebase.core import network
 from homebase.models import NetworkData, NetworkInterface, NetworkShare
 from homebase.strings import Strings
@@ -14,12 +15,20 @@ from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, format_bytes, 
 class NetworkView(BaseView):
     """Network interfaces, gateway/DNS, and SMB/NFS/SSHFS shares view."""
 
-    def __init__(self, strings: Strings, callbacks: ViewCallbacks) -> None:
-        super().__init__(strings, callbacks)
+    def __init__(
+        self,
+        strings: Strings,
+        callbacks: ViewCallbacks,
+        config: AppConfig | None = None,
+    ) -> None:
+        super().__init__(strings, callbacks, config)
         self._data: NetworkData | None = None
 
+    def _fmt(self, value: int | None) -> str:
+        return format_bytes(value, unit_system=self._config.compute.unit_system)
+
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
-        self._data = network.get_network_data()
+        self._data = network.get_network_data(self._config.network)
         self._rebuild()
 
     def _build_interfaces_card(self, data: NetworkData) -> Card:
@@ -50,7 +59,7 @@ class NetworkView(BaseView):
             addrs = list(iface.ipv4_addrs) + list(iface.ipv6_addrs[:1])
             ip_str = ", ".join(addrs) if addrs else "—"
             speed_str = f"{iface.speed_mbps} Mbps" if iface.speed_mbps else "—"
-            traffic_str = f"{format_bytes(iface.rx_bytes)} / {format_bytes(iface.tx_bytes)}"
+            traffic_str = f"{self._fmt(iface.rx_bytes)} / {self._fmt(iface.tx_bytes)}"
 
             row = urwid.Columns(
                 [
@@ -128,6 +137,18 @@ class NetworkView(BaseView):
         ]
         self._replace_items(cards)
 
+    def _unmount_share(self, share: NetworkShare) -> None:
+        s = self._strings
+        res = network.unmount_share(share.mountpoint)
+        if res.success:
+            self._callbacks.show_status(s.status.unmount_success.format(target=share.mountpoint))
+        else:
+            self._callbacks.show_status(
+                s.status.action_failed.format(action=s.modals.act_unmount, reason=res.message),
+                is_error=True,
+            )
+        self._callbacks.refresh_active(force_static=False)
+
     def _share_action(self, share: NetworkShare, key: str) -> bool:
         s = self._strings
         key = normalize_shortcut(key)
@@ -148,15 +169,16 @@ class NetworkView(BaseView):
         if key == "u":
             if not share.is_mounted:
                 return False
-            res = network.unmount_share(share.mountpoint)
-            if res.success:
-                self._callbacks.show_status(s.status.unmount_success.format(target=share.mountpoint))
-            else:
+            if self._callbacks.is_unmount_protected(share.mountpoint):
                 self._callbacks.show_status(
-                    s.status.action_failed.format(action=s.modals.act_unmount, reason=res.message),
+                    s.status.unmount_protected.format(target=share.mountpoint),
                     is_error=True,
                 )
-            self._callbacks.refresh_active(force_static=False)
+                return True
+            self._callbacks.request_confirmation(
+                s.modals.confirm_unmount.format(target=share.mountpoint),
+                lambda: self._unmount_share(share),
+            )
             return True
 
         if key in ("o", "enter"):
@@ -222,9 +244,10 @@ class NetworkView(BaseView):
                     (s.modals.act_mount, "m", lambda: self._share_action(share, "m"))
                 )
             else:
-                actions_list.append(
-                    (s.modals.act_unmount, "u", lambda: self._share_action(share, "u"))
-                )
+                if not self._callbacks.is_unmount_protected(share.mountpoint):
+                    actions_list.append(
+                        (s.modals.act_unmount, "u", lambda: self._share_action(share, "u"))
+                    )
                 actions_list.append(
                     (s.modals.act_open_shell, "s", lambda: self._share_action(share, "s"))
                 )

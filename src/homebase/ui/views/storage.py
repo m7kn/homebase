@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import urwid
 
+from homebase.config import AppConfig
 from homebase.core import storage
 from homebase.models import BlockDevice, StorageData
 from homebase.strings import Strings
@@ -19,12 +20,21 @@ from homebase.ui.widgets import Card, SelectableRow, UsageBar, format_bytes
 class StorageView(BaseView):
     """Block device tree and unmounted volume manager."""
 
-    def __init__(self, strings: Strings, callbacks: ViewCallbacks) -> None:
-        super().__init__(strings, callbacks)
+    def __init__(
+        self,
+        strings: Strings,
+        callbacks: ViewCallbacks,
+        config: AppConfig | None = None,
+    ) -> None:
+        super().__init__(strings, callbacks, config)
         self._data: StorageData | None = None
+
+    def _fmt(self, value: int | None) -> str:
+        return format_bytes(value, unit_system=self._config.compute.unit_system)
 
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
         self._data = storage.get_storage_data(
+            config=self._config.storage,
             show_system_mounts=show_system_mounts,
             force_smart=force_static,
         )
@@ -64,13 +74,21 @@ class StorageView(BaseView):
 
         label_str = dev.label or "—"
         fs_str = dev.fstype or "—"
-        size_str = format_bytes(dev.size_bytes)
-        free_str = format_bytes(dev.avail_bytes) if dev.avail_bytes is not None else "—"
+        size_str = self._fmt(dev.size_bytes)
+        free_str = self._fmt(dev.avail_bytes) if dev.avail_bytes is not None else "—"
 
         if dev.use_percent is not None:
             usage_w: urwid.Widget = urwid.Columns(
                 [
-                    ("weight", 1, UsageBar(dev.use_percent)),
+                    (
+                        "weight",
+                        1,
+                        UsageBar(
+                            dev.use_percent,
+                            warn=self._config.storage.usage_warn,
+                            crit=self._config.storage.usage_crit,
+                        ),
+                    ),
                     ("fixed", 6, urwid.Text(f" {dev.use_percent:4.0f}%")),
                 ]
             )

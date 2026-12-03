@@ -4,24 +4,31 @@ from collections.abc import Callable
 
 import urwid
 
+from homebase.config import AppConfig
 from homebase.core import environment
+from homebase.core.environment import MASKED_VALUE
 from homebase.models import EnvironmentInfo
 from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
 from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, format_uptime, normalize_shortcut
 
-_MASKED_VALUE = "••••••••"
+_MASKED_VALUES = frozenset({MASKED_VALUE})
 
 
 class EnvironmentView(BaseView):
     """OS identity, uptime, desktop session, tooling, and environment configuration view."""
 
-    def __init__(self, strings: Strings, callbacks: ViewCallbacks) -> None:
-        super().__init__(strings, callbacks)
+    def __init__(
+        self,
+        strings: Strings,
+        callbacks: ViewCallbacks,
+        config: AppConfig | None = None,
+    ) -> None:
+        super().__init__(strings, callbacks, config)
         self._data: EnvironmentInfo | None = None
 
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
-        self._data = environment.get_environment_data()
+        self._data = environment.get_environment_data(self._config.environment)
         self._rebuild()
 
     def _build_runtime_card(self, data: EnvironmentInfo) -> Card:
@@ -112,7 +119,7 @@ class EnvironmentView(BaseView):
             return Card(s.environment.ALL_VARIABLES, widgets)
 
         for name, value in data.all_variables:
-            value_attr = "muted" if value == _MASKED_VALUE else "value"
+            value_attr = "muted" if value in _MASKED_VALUES else "value"
             row = urwid.Columns(
                 [
                     ("weight", 1, urwid.Text(("key", name), wrap="clip")),

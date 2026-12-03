@@ -137,6 +137,11 @@ class ModalStrings:
     act_toggle_hidden: str
     act_refresh: str
     act_quit: str
+    confirm_title: str
+    confirm_yes: str
+    confirm_no: str
+    confirm_unmount: str
+    confirm_power_off: str
 
 
 @dataclass(frozen=True)
@@ -147,6 +152,8 @@ class StatusMessages:
     power_off_success: str
     action_failed: str
     tool_missing: str
+    unmount_protected: str
+    config_warning: str
 
 
 @dataclass(frozen=True)
@@ -344,6 +351,11 @@ EN = Strings(
         act_toggle_hidden="Toggle system mounts visibility",
         act_refresh="Force refresh now",
         act_quit="Quit homebase",
+        confirm_title="Confirm action",
+        confirm_yes="Yes, proceed",
+        confirm_no="No, cancel",
+        confirm_unmount="Unmount {target}?",
+        confirm_power_off="Safely power off {target}?",
     ),
     status=StatusMessages(
         copied="✓ Copied: {value}",
@@ -352,6 +364,8 @@ EN = Strings(
         power_off_success="✓ Safely powered off: {device}",
         action_failed="✗ Failed ({action}): {reason}",
         tool_missing="✗ Missing system tool: {tool}",
+        unmount_protected="✗ {target} is a protected mountpoint; unmount is disabled",
+        config_warning="⚠ Config: {message}",
     ),
     common=CommonStrings(
         host_label="Host",

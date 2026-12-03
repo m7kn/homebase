@@ -5,6 +5,7 @@ from pathlib import Path
 import platform
 import time
 
+from homebase.config import ComputeConfig
 from homebase.core.runner import check_tool, run_command, run_json
 from homebase.models import ComputeInfo, CpuInfo, GpuInfo, MemoryInfo, SensorReading
 
@@ -404,8 +405,18 @@ def get_sensors() -> tuple[SensorReading, ...]:
     return tuple(readings)
 
 
-def get_compute_data(*, force_static: bool = False) -> ComputeInfo:
-    """Collect a full compute snapshot combining dynamic metrics and cached bus data."""
+def get_compute_data(
+    *,
+    force_static: bool = False,
+    config: ComputeConfig | None = None,
+) -> ComputeInfo:
+    """Collect a full compute snapshot combining dynamic metrics and cached bus data.
+
+    ``config`` is accepted so callers can share one typed configuration object;
+    raw metrics are always returned in canonical units (bytes and Celsius).
+    Display conversion and threshold colouring happen in the UI layer.
+    """
+    _ = config
     return ComputeInfo(
         cpu=get_cpu_info(),
         memory=get_memory_info(),

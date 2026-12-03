@@ -1,13 +1,13 @@
 """Clipboard integration and external tool detection (file manager, shell, diagnostics)."""
 
 import os
+import shlex
+import shutil
 import subprocess
 
 from homebase.config import AppConfig
 from homebase.core.runner import check_tool, run_command
 from homebase.models import ActionResult
-
-_FILE_MANAGER_CANDIDATES = ("yazi", "lf", "ranger", "mc")
 
 
 def detect_clipboard_tool() -> str | None:
@@ -55,31 +55,31 @@ def detect_shell(configured: str = "") -> str:
     return check_tool("bash") or "/bin/sh"
 
 
-def detect_file_manager(configured: str = "", configured_shell: str = "") -> str:
-    """Resolve terminal file manager with auto-detection fallback to shell."""
-    if configured:
-        resolved = check_tool(configured)
-        if resolved:
-            return resolved
-    for candidate in _FILE_MANAGER_CANDIDATES:
-        resolved = check_tool(candidate)
-        if resolved:
-            return resolved
-    return detect_shell(configured_shell)
+def file_manager_command(configured: str = "") -> list[str]:
+    """Resolve the configured file manager command, defaulting to xdg-open.
+
+    Values may include arguments (e.g. ``"kitty -e yazi"``), so the command is
+    tokenized with :func:`shlex.split`. An empty value resolves to ``xdg-open``.
+    """
+    configured = configured.strip()
+    if not configured:
+        return ["xdg-open"]
+    try:
+        parts = shlex.split(configured)
+    except ValueError:
+        parts = configured.split()
+    return parts or ["xdg-open"]
 
 
 def get_tool_diagnostics(config: AppConfig) -> dict[str, str]:
     """Return a summary of detected external tools for diagnostics and help views."""
-    fm = detect_file_manager(
-        config.external_tools.file_manager,
-        config.external_tools.shell,
-    )
-    shell = detect_shell(config.external_tools.shell)
+    fm_parts = file_manager_command(config.storage.file_manager)
+    shell = detect_shell()
     clipboard = detect_clipboard_tool() or "none"
 
     optional_tools = ("udisksctl", "smartctl", "sensors", "nvidia-smi", "systemctl", "lspci", "lsusb")
     diag: dict[str, str] = {
-        "File Manager": os.path.basename(fm),
+        "File Manager": os.path.basename(fm_parts[0]),
         "Shell": shell,
         "Clipboard": clipboard,
     }
@@ -89,18 +89,16 @@ def get_tool_diagnostics(config: AppConfig) -> dict[str, str]:
 
 
 def launch_file_manager(target_path: str, config: AppConfig) -> ActionResult:
-    """Launch the configured/detected terminal file manager in target_path (blocking)."""
+    """Launch the configured file manager command in target_path (blocking)."""
     if not os.path.isdir(target_path):
         return ActionResult(success=False, message=f"Directory not found: {target_path}")
-    fm = detect_file_manager(
-        config.external_tools.file_manager,
-        config.external_tools.shell,
-    )
-    resolved = check_tool(fm)
+    parts = file_manager_command(config.storage.file_manager)
+    executable = parts[0]
+    resolved = check_tool(executable) or shutil.which(executable)
     if resolved is None:
-        return ActionResult(success=False, message=f"Missing tool: {fm}")
+        return ActionResult(success=False, message=f"Missing tool: {executable}")
     try:
-        proc = subprocess.run([resolved, target_path], cwd=target_path, check=False)
+        proc = subprocess.run([resolved, *parts[1:], target_path], cwd=target_path, check=False)
         return ActionResult(success=proc.returncode == 0, message=target_path)
     except OSError as exc:
         return ActionResult(success=False, message=str(exc))
@@ -110,7 +108,7 @@ def launch_shell(target_path: str, config: AppConfig) -> ActionResult:
     """Launch an interactive subshell in target_path (blocking)."""
     if not os.path.isdir(target_path):
         return ActionResult(success=False, message=f"Directory not found: {target_path}")
-    shell = detect_shell(config.external_tools.shell)
+    shell = detect_shell()
     resolved = check_tool(shell)
     if resolved is None:
         return ActionResult(success=False, message=f"Missing tool: {shell}")

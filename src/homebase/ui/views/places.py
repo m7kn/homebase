@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import urwid
 
-from homebase.config import PlaceConfig
+from homebase.config import AppConfig, PlacesConfig
 from homebase.core import places
 from homebase.models import PlaceItem
 from homebase.strings import Strings
@@ -19,14 +19,18 @@ class PlacesView(BaseView):
         self,
         strings: Strings,
         callbacks: ViewCallbacks,
-        custom_places: tuple[PlaceConfig, ...] = (),
+        config: AppConfig | None = None,
+        places_config: PlacesConfig | None = None,
     ) -> None:
-        super().__init__(strings, callbacks)
-        self._custom_places = custom_places
+        super().__init__(strings, callbacks, config)
+        self._places_config = places_config if places_config is not None else self._config.places
         self._items: tuple[PlaceItem, ...] = ()
 
+    def _fmt(self, value: int | None) -> str:
+        return format_bytes(value, unit_system=self._config.compute.unit_system)
+
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
-        self._items = places.get_places(self._custom_places)
+        self._items = places.get_places(self._places_config)
         self._rebuild()
 
     def _rebuild(self) -> None:
@@ -48,7 +52,7 @@ class PlacesView(BaseView):
             for item in self._items:
                 if item.exists:
                     free_str = (
-                        f"{format_bytes(item.avail_bytes)} {s.common.free_label}"
+                        f"{self._fmt(item.avail_bytes)} {s.common.free_label}"
                         if item.avail_bytes is not None
                         else "—"
                     )
