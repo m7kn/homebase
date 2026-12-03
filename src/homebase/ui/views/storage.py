@@ -6,7 +6,7 @@ import urwid
 
 from homebase.config import AppConfig
 from homebase.core import storage
-from homebase.models import BlockDevice, StorageData
+from homebase.models import BlockDevice, StorageData, SystemMount
 from homebase.strings import Strings
 from homebase.ui.views.base import (
     BaseView,
@@ -14,7 +14,7 @@ from homebase.ui.views.base import (
     get_block_device_actions,
     handle_block_device_key,
 )
-from homebase.ui.widgets import Card, SelectableRow, UsageBar, format_bytes
+from homebase.ui.widgets import Card, SelectableRow, UsageBar, format_bytes, normalize_shortcut
 
 
 class StorageView(BaseView):
@@ -28,11 +28,13 @@ class StorageView(BaseView):
     ) -> None:
         super().__init__(strings, callbacks, config)
         self._data: StorageData | None = None
+        self._show_system_mounts = False
 
     def _fmt(self, value: int | None) -> str:
         return format_bytes(value, unit_system=self._config.compute.unit_system)
 
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
+        self._show_system_mounts = show_system_mounts
         self._data = storage.get_storage_data(
             config=self._config.storage,
             show_system_mounts=show_system_mounts,
@@ -169,16 +171,79 @@ class StorageView(BaseView):
             Card(s.storage.mounted_section_title, tree_widgets),
             Card(s.storage.unmounted_section_title, unmounted_widgets),
         ]
+        if self._show_system_mounts:
+            cards.append(self._make_system_mounts_card())
         self._replace_items(cards)
 
+    def _make_system_mount_header_row(self) -> urwid.Widget:
+        st = self._strings.storage
+        return urwid.Columns(
+            [
+                ("weight", 2, urwid.Text(("header", st.MOUNTPOINT), wrap="clip")),
+                ("weight", 2, urwid.Text(("header", st.SOURCE), wrap="clip")),
+                ("fixed", 12, urwid.Text(("header", st.col_fstype), wrap="clip")),
+                ("weight", 3, urwid.Text(("header", st.SIZE_OPTIONS), wrap="clip")),
+            ],
+            dividechars=1,
+        )
+
+    def _make_system_mount_row(self, mount: SystemMount) -> SelectableRow:
+        if mount.size != "—":
+            size_options = f"{mount.size}  ·  {mount.options}" if mount.options else mount.size
+        else:
+            size_options = mount.options or "—"
+        cols = urwid.Columns(
+            [
+                ("weight", 2, urwid.Text(mount.mountpoint, wrap="clip")),
+                ("weight", 2, urwid.Text(("muted", mount.source), wrap="clip")),
+                ("fixed", 12, urwid.Text(mount.fstype, wrap="clip")),
+                ("weight", 3, urwid.Text(("muted", size_options), wrap="clip")),
+            ],
+            dividechars=1,
+        )
+        return SelectableRow(cols, payload=mount, hint_kind="place")
+
+    def _make_system_mounts_card(self) -> Card:
+        st = self._strings.storage
+        widgets: list[urwid.Widget] = [self._make_system_mount_header_row()]
+        mounts = self._data.system_mounts if self._data is not None else []
+        if mounts:
+            for mount in mounts:
+                widgets.append(self._make_system_mount_row(mount))
+        else:
+            widgets.append(urwid.Text(("muted", self._strings.common.no_data)))
+        return Card(st.SYSTEM_MOUNTS, widgets)
+
     def handle_key(self, key: str) -> bool:
+        key = normalize_shortcut(key)
         row = self.get_focused_row()
-        if row is not None and isinstance(row.payload, BlockDevice):
+        if row is None:
+            return False
+        if isinstance(row.payload, BlockDevice):
             return handle_block_device_key(row.payload, key, self._callbacks, self._strings)
+        if isinstance(row.payload, SystemMount):
+            mount = row.payload
+            if key in ("o", "enter"):
+                self._callbacks.open_path(mount.mountpoint)
+                return True
+            if key == "s":
+                self._callbacks.open_shell(mount.mountpoint)
+                return True
+            if key == "c":
+                self._callbacks.copy_text(mount.mountpoint)
+                return True
         return False
 
     def get_context_actions(self) -> list[tuple[str, str, Callable[[], None]]]:
         row = self.get_focused_row()
         if row is not None and isinstance(row.payload, BlockDevice):
             return get_block_device_actions(row.payload, self._callbacks, self._strings)
+        if row is not None and isinstance(row.payload, SystemMount):
+            mount = row.payload
+            s = self._strings
+            return [
+                (s.modals.act_open_fm, "Enter/o", lambda: self._callbacks.open_path(mount.mountpoint)),
+                (s.modals.act_open_shell, "s", lambda: self._callbacks.open_shell(mount.mountpoint)),
+                (s.modals.act_copy_path, "c", lambda: self._callbacks.copy_text(mount.mountpoint)),
+            ]
         return []

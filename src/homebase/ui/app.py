@@ -432,7 +432,9 @@ class HomebaseApp(ViewCallbacks):
 
     def _toggle_system_mounts(self) -> None:
         self.show_system_mounts = not self.show_system_mounts
-        self.refresh_active(force_static=False)
+        self._safe_refresh_view(self.views[3], force_static=False)
+        self._loaded_views.add(3)
+        self._update_footer_hints()
         msg = (
             self.strings.common.system_mounts_shown
             if self.show_system_mounts

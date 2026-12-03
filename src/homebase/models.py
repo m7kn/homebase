@@ -37,9 +37,19 @@ class BlockDevice:
 
 
 @dataclass(frozen=True)
+class SystemMount:
+    mountpoint: str
+    source: str
+    fstype: str
+    options: str
+    size: str = "—"
+
+
+@dataclass(frozen=True)
 class StorageData:
     devices: tuple[BlockDevice, ...]
     unmounted_partitions: tuple[BlockDevice, ...]
+    system_mounts: list[SystemMount] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

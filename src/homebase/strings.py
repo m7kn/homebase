@@ -61,6 +61,11 @@ class StorageStrings:
     col_smart: str
     smart_unavailable: str
     no_unmounted_drives: str
+    SYSTEM_MOUNTS: str
+    MOUNTPOINT: str
+    SOURCE: str
+    OPTIONS: str
+    SIZE_OPTIONS: str
 
 
 @dataclass(frozen=True)
@@ -289,6 +294,11 @@ EN = Strings(
         col_smart="SMART",
         smart_unavailable="N/A",
         no_unmounted_drives="All connected volumes are mounted.",
+        SYSTEM_MOUNTS="System & Virtual Mounts",
+        MOUNTPOINT="Mountpoint",
+        SOURCE="Source",
+        OPTIONS="Options",
+        SIZE_OPTIONS="Size / Options",
     ),
     compute=ComputeStrings(
         cpu_card_title="Processor (CPU)",

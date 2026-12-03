@@ -10,10 +10,40 @@ from homebase.core.runner import (
     run_command,
     run_json,
 )
-from homebase.models import ActionResult, BlockDevice, StorageData
+from homebase.models import ActionResult, BlockDevice, StorageData, SystemMount
 
 _SMART_MAP_CACHE: dict[str, str] | None = None
 _SMART_MIN_TIMEOUT = 4.0
+
+_SYSTEM_MOUNT_FSTYPES = frozenset(
+    {
+        "tmpfs",
+        "devtmpfs",
+        "proc",
+        "sysfs",
+        "cgroup",
+        "cgroup2",
+        "efivarfs",
+        "hugetlbfs",
+        "mqueue",
+        "debugfs",
+        "tracefs",
+        "securityfs",
+        "pstore",
+        "bpf",
+        "configfs",
+        "fusectl",
+        "overlay",
+        "devpts",
+        "autofs",
+        "binfmt_misc",
+        "ramfs",
+        "rpc_pipefs",
+        "selinuxfs",
+        "nsfs",
+    }
+)
+_SYSTEM_MOUNT_PREFIXES = ("/proc", "/sys", "/dev", "/run", "/tmp")
 
 _UDISKS_BLOCK_PREFIX = "/org/freedesktop/UDisks2/block_devices/"
 _UDISKS_DRIVE_PREFIX = "/org/freedesktop/UDisks2/drives/"
@@ -422,6 +452,129 @@ def _collect_unmounted(devices: tuple[BlockDevice, ...], out: list[BlockDevice])
             _collect_unmounted(dev.children, out)
 
 
+def _decode_mount_field(value: str) -> str:
+    """Decode the octal escapes used by /proc/mounts for whitespace."""
+    out = value
+    for code, char in (("040", " "), ("011", "\t"), ("012", "\n"), ("134", "\\")):
+        out = out.replace(f"\\{code}", char)
+    return out
+
+
+def _read_proc_mounts() -> list[dict[str, Any]]:
+    """Fallback mount table parser for systems without a usable findmnt."""
+    entries: list[dict[str, Any]] = []
+    try:
+        with open("/proc/mounts", encoding="utf-8", errors="replace") as handle:
+            lines = handle.readlines()
+    except OSError:
+        return entries
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        entries.append(
+            {
+                "source": _decode_mount_field(parts[0]),
+                "target": _decode_mount_field(parts[1]),
+                "fstype": parts[2],
+                "options": parts[3],
+            }
+        )
+    return entries
+
+
+def _read_mount_entries() -> list[dict[str, Any]]:
+    """Return active mount entries from findmnt, falling back to /proc/mounts."""
+    data, res = run_json(["findmnt", "-J", "-l"])
+    entries: list[dict[str, Any]] = []
+    if res.ok and isinstance(data, dict):
+        filesystems = data.get("filesystems")
+        if isinstance(filesystems, list):
+            entries = [item for item in filesystems if isinstance(item, dict)]
+    if entries:
+        return entries
+    return _read_proc_mounts()
+
+
+def _normalize_mountpoint(mountpoint: str) -> str:
+    return mountpoint.rstrip("/") or "/"
+
+
+def _is_system_mount(mountpoint: str, fstype: str) -> bool:
+    if fstype.lower() in _SYSTEM_MOUNT_FSTYPES:
+        return True
+    return any(
+        _matches_mountpoint(mountpoint, prefix) for prefix in _SYSTEM_MOUNT_PREFIXES
+    )
+
+
+def _collect_device_mountpoints(
+    devices: tuple[BlockDevice, ...],
+    out: set[str],
+) -> None:
+    for dev in devices:
+        if dev.mountpoint:
+            out.add(_normalize_mountpoint(dev.mountpoint))
+        if dev.children:
+            _collect_device_mountpoints(dev.children, out)
+
+
+def _format_size_pair(used: int, total: int) -> str:
+    def _fmt(value: int) -> str:
+        number = float(max(0, value))
+        for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB"):
+            if number < 1024.0 or unit == "PiB":
+                return f"{int(number)} B" if unit == "B" else f"{number:.1f} {unit}"
+            number /= 1024.0
+        return f"{value} B"
+
+    return f"{_fmt(used)} / {_fmt(total)}"
+
+
+def _mount_size(mountpoint: str) -> str:
+    """Return ``used / total`` from statvfs when the mount reports a size."""
+    try:
+        st = os.statvfs(mountpoint)
+    except OSError:
+        return "—"
+    total = st.f_blocks * st.f_frsize
+    if total <= 0:
+        return "—"
+    free = st.f_bfree * st.f_frsize
+    used = max(0, total - free)
+    return _format_size_pair(used, total)
+
+
+def _collect_system_mounts(devices: tuple[BlockDevice, ...]) -> list[SystemMount]:
+    """Collect virtual/system mounts that are absent from the block device table."""
+    in_table: set[str] = set()
+    _collect_device_mountpoints(devices, in_table)
+
+    by_mountpoint: dict[str, SystemMount] = {}
+    for entry in _read_mount_entries():
+        mountpoint = entry.get("target")
+        if not isinstance(mountpoint, str) or not mountpoint:
+            continue
+        source = entry.get("source")
+        fstype = entry.get("fstype")
+        options = entry.get("options")
+        fstype = fstype if isinstance(fstype, str) and fstype else "—"
+        if not _is_system_mount(mountpoint, fstype):
+            continue
+        normalized = _normalize_mountpoint(mountpoint)
+        if normalized in in_table:
+            continue
+        by_mountpoint[normalized] = SystemMount(
+            mountpoint=mountpoint,
+            source=source if isinstance(source, str) and source else "—",
+            fstype=fstype,
+            options=options if isinstance(options, str) else "",
+            size=_mount_size(mountpoint),
+        )
+
+    return [by_mountpoint[key] for key in sorted(by_mountpoint)]
+
+
 def get_storage_data(
     *,
     config: StorageConfig | None = None,
@@ -466,9 +619,12 @@ def get_storage_data(
     unmounted: list[BlockDevice] = []
     _collect_unmounted(devices_tuple, unmounted)
 
+    system_mounts = _collect_system_mounts(devices_tuple) if show_system_mounts else []
+
     return StorageData(
         devices=devices_tuple,
         unmounted_partitions=tuple(unmounted),
+        system_mounts=system_mounts,
     )
 
 
