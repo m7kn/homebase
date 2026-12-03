@@ -166,6 +166,7 @@ class SystemData:
     path_entries: tuple[str, ...]
     system_state: str
     failed_units: tuple[SystemdUnit, ...]
+    running_services: tuple[SystemdUnit, ...]
 
 
 @dataclass(frozen=True)

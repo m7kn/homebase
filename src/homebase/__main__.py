@@ -82,7 +82,8 @@ def _run_check_core(config: AppConfig) -> int:
     print(
         f"[SystemData] desktop={sys_data.desktop} session={sys_data.session_type} "
         f"python={sys_data.python_version} systemd={sys_data.system_state} "
-        f"failed_units={len(sys_data.failed_units)}"
+        f"failed_units={len(sys_data.failed_units)} "
+        f"running_services={len(sys_data.running_services)}"
     )
 
     place_items = places.get_places(config.places)

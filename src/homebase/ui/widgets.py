@@ -130,11 +130,20 @@ class SelectableRow(urwid.WidgetWrap):
 
 
 class VimListBox(urwid.ListBox):
-    """ListBox supporting j/k movement alongside Up/Down arrow keys."""
+    """ListBox supporting j/k movement plus page scrolling inside tall cards."""
 
     def keypress(self, size: tuple[int, int], key: str) -> str | None:
         if key == "j":
-            return super().keypress(size, "down")
-        if key == "k":
-            return super().keypress(size, "up")
+            key = "down"
+        elif key == "k":
+            key = "up"
+
+        if key in ("page down", "page up"):
+            step_key = "down" if key == "page down" else "up"
+            rows = size[1] if len(size) > 1 else 10
+            for _ in range(max(1, rows - 2)):
+                if super().keypress(size, step_key) == step_key:
+                    break
+            return None
+
         return super().keypress(size, key)

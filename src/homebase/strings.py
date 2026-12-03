@@ -86,6 +86,10 @@ class SystemStrings:
     systemd_card_title: str
     failed_units_title: str
     no_failed_units: str
+    running_services_title: str
+    no_running_services: str
+    running_label: str
+    failed_label: str
 
 
 @dataclass(frozen=True)
@@ -276,6 +280,10 @@ EN = Strings(
         systemd_card_title="Systemd Service Summary",
         failed_units_title="Failed Units",
         no_failed_units="All systemd units are healthy (0 failed).",
+        running_services_title="Running Services",
+        no_running_services="No running systemd services detected.",
+        running_label="Running",
+        failed_label="Failed",
     ),
     places=PlacesStrings(
         places_card_title="Quick Access Places",
