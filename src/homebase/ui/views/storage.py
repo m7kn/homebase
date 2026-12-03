@@ -51,7 +51,7 @@ class StorageView(BaseView):
                 ("fixed", 10, urwid.Text(("header", st.col_free), align="right", wrap="clip")),
                 ("weight", 2, urwid.Text(("header", st.col_usage), wrap="clip")),
                 ("weight", 2, urwid.Text(("header", st.col_mountpoint), wrap="clip")),
-                ("fixed", 7, urwid.Text(("header", st.col_smart), align="right", wrap="clip")),
+                ("fixed", 8, urwid.Text(("header", st.col_smart), align="right", wrap="clip")),
             ],
             dividechars=1,
         )
@@ -99,9 +99,11 @@ class StorageView(BaseView):
 
         mp_str = dev.mountpoint or "—"
         smart_str = dev.smart_status if dev.smart_status != "N/A" else st.smart_unavailable
-        if dev.smart_status == "PASSED":
+        if dev.smart_status == "OK":
             smart_attr = "ok"
-        elif dev.smart_status == "FAILED":
+        elif dev.smart_status == "WARN":
+            smart_attr = "warn"
+        elif dev.smart_status == "FAILING":
             smart_attr = "error"
         else:
             smart_attr = "muted"
@@ -115,7 +117,7 @@ class StorageView(BaseView):
                 ("fixed", 10, urwid.Text(free_str, align="right", wrap="clip")),
                 ("weight", 2, usage_w),
                 ("weight", 2, urwid.Text(mp_str, wrap="clip")),
-                ("fixed", 7, urwid.Text((smart_attr, smart_str), align="right", wrap="clip")),
+                ("fixed", 8, urwid.Text((smart_attr, smart_str), align="right", wrap="clip")),
             ],
             dividechars=1,
         )

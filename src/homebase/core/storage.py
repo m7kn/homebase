@@ -4,10 +4,22 @@ import os
 from typing import Any
 
 from homebase.config import StorageConfig
-from homebase.core.runner import CommandResult, run_command, run_json
+from homebase.core.runner import (
+    CommandResult,
+    get_default_timeout,
+    run_command,
+    run_json,
+)
 from homebase.models import ActionResult, BlockDevice, StorageData
 
-_SMART_CACHE: dict[str, str] = {}
+_SMART_MAP_CACHE: dict[str, str] | None = None
+_SMART_MIN_TIMEOUT = 4.0
+
+_UDISKS_BLOCK_PREFIX = "/org/freedesktop/UDisks2/block_devices/"
+_UDISKS_DRIVE_PREFIX = "/org/freedesktop/UDisks2/drives/"
+_UDISKS_BLOCK_IFACE = "org.freedesktop.UDisks2.Block"
+_UDISKS_ATA_IFACE = "org.freedesktop.UDisks2.Drive.Ata"
+_UDISKS_NVME_IFACE = "org.freedesktop.UDisks2.NVMe.Controller"
 
 _BASE_HIDDEN_FSTYPES = frozenset({"tmpfs", "devtmpfs", "overlay"})
 
@@ -79,20 +91,175 @@ def _get_findmnt_map() -> dict[str, dict[str, Any]]:
     return mapping
 
 
-def _get_smart_status(kname: str, dev_type: str, *, force_refresh: bool = False) -> str:
+def _unquote(value: str) -> str:
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+        return text[1:-1]
+    return text
+
+
+def _to_bool(value: str | None) -> bool | None:
+    if value is None:
+        return None
+    text = value.strip().lower()
+    if text == "true":
+        return True
+    if text == "false":
+        return False
+    return None
+
+
+def _parse_udisks_sections(text: str) -> dict[str, dict[str, dict[str, str]]]:
+    """Parse ``udisksctl dump`` output into object path -> interface -> fields."""
+    sections: dict[str, dict[str, dict[str, str]]] = {}
+    current_obj: str | None = None
+    current_iface: str | None = None
+    current_key: str | None = None
+
+    for raw_line in text.splitlines():
+        if not raw_line.strip():
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        stripped = raw_line.strip()
+        if indent == 0:
+            current_key = None
+            if stripped.endswith(":"):
+                current_obj = stripped[:-1]
+                sections.setdefault(current_obj, {})
+                current_iface = None
+            continue
+        if current_obj is None:
+            continue
+        if indent == 2 and stripped.endswith(":"):
+            current_iface = stripped[:-1]
+            current_key = None
+            sections[current_obj].setdefault(current_iface, {})
+            continue
+        if current_iface is None:
+            continue
+        if indent == 4 and ":" in stripped:
+            key, _, value = stripped.partition(":")
+            current_key = key.strip()
+            sections[current_obj][current_iface][current_key] = value.strip()
+            continue
+        # Continuation lines of multi-value fields (e.g. array items) carry the
+        # value at a deeper indent. Keep them attached to the previous key.
+        if indent > 4 and current_key is not None:
+            existing = sections[current_obj][current_iface][current_key]
+            sections[current_obj][current_iface][current_key] = (
+                f"{existing} {stripped}".strip()
+            )
+
+    return sections
+
+
+def _nvme_critical_warning(value: str) -> str:
+    """Classify an NVMe SmartCriticalWarning field as OK / WARN / FAILING.
+
+    udisks exposes ``SmartCriticalWarning`` as an array of warning-name strings
+    (``as``); an empty array means no warning is active.
+    """
+    text = value.strip()
+    if text in ("", "[]", "()", "{}", "0", "0x00"):
+        return "OK"
+
+    normalized = text
+    for ch in "[](){},'\"":
+        normalized = normalized.replace(ch, " ")
+    tokens = normalized.split()
+    if not tokens:
+        return "OK"
+
+    severe_markers = ("reliab", "read-only", "readonly", "volatile", "persistent")
+    for token in tokens:
+        low = token.lower()
+        if low == "0":
+            continue
+        try:
+            mask = int(low, 0)
+        except ValueError:
+            if any(marker in low for marker in severe_markers):
+                return "FAILING"
+            return "WARN"
+        if mask == 0:
+            continue
+        if mask & ((1 << 2) | (1 << 3) | (1 << 4) | (1 << 5)):
+            return "FAILING"
+        return "WARN"
+    return "OK"
+
+
+def _drive_smart_status(interfaces: dict[str, dict[str, str]]) -> str | None:
+    ata = interfaces.get(_UDISKS_ATA_IFACE)
+    if ata is not None:
+        failing = _to_bool(ata.get("SmartFailing"))
+        enabled = _to_bool(ata.get("SmartEnabled"))
+        supported = _to_bool(ata.get("SmartSupported"))
+        if failing is True:
+            return "FAILING"
+        if supported is False or enabled is False:
+            return "Disabled"
+        if enabled is True:
+            return "OK"
+        return None
+
+    nvme = interfaces.get(_UDISKS_NVME_IFACE)
+    if nvme is not None:
+        warning = nvme.get("SmartCriticalWarning")
+        if warning is None:
+            return None
+        return _nvme_critical_warning(warning)
+
+    return None
+
+
+def _load_smart_map(*, force_refresh: bool = False) -> dict[str, str]:
+    """Map physical device paths (e.g. /dev/sda) to SMART health via udisksctl."""
+    global _SMART_MAP_CACHE
+    if _SMART_MAP_CACHE is not None and not force_refresh:
+        return _SMART_MAP_CACHE
+
+    timeout = max(get_default_timeout(), _SMART_MIN_TIMEOUT)
+    res = run_command(["udisksctl", "dump"], timeout=timeout)
+    mapping: dict[str, str] = {}
+    if res.ok and res.stdout.strip():
+        sections = _parse_udisks_sections(res.stdout)
+
+        block_to_drive: dict[str, str] = {}
+        for obj_path, interfaces in sections.items():
+            if not obj_path.startswith(_UDISKS_BLOCK_PREFIX):
+                continue
+            block = interfaces.get(_UDISKS_BLOCK_IFACE)
+            if block is None:
+                continue
+            device = _unquote(block.get("Device", ""))
+            drive = _unquote(block.get("Drive", ""))
+            if device.startswith("/dev/") and drive.startswith(_UDISKS_DRIVE_PREFIX):
+                block_to_drive[device] = drive
+
+        drive_to_status: dict[str, str] = {}
+        for obj_path, interfaces in sections.items():
+            if not obj_path.startswith(_UDISKS_DRIVE_PREFIX):
+                continue
+            status = _drive_smart_status(interfaces)
+            if status is not None:
+                drive_to_status[obj_path] = status
+
+        for device, drive in block_to_drive.items():
+            status = drive_to_status.get(drive)
+            if status is not None:
+                mapping[device] = status
+
+    if res.ok or res.tool_missing:
+        _SMART_MAP_CACHE = mapping
+    return mapping
+
+
+def _get_smart_status(kname: str, dev_type: str, smart_map: dict[str, str]) -> str:
     if dev_type != "disk" or kname.startswith(("loop", "zram", "ram", "sr")):
         return "N/A"
-    if not force_refresh and kname in _SMART_CACHE:
-        return _SMART_CACHE[kname]
-
-    data, _ = run_json(["smartctl", "-H", "-j", f"/dev/{kname}"])
-    status = "N/A"
-    if isinstance(data, dict):
-        smart_info = data.get("smart_status")
-        if isinstance(smart_info, dict) and "passed" in smart_info:
-            status = "PASSED" if smart_info["passed"] else "FAILED"
-    _SMART_CACHE[kname] = status
-    return status
+    dev_path = kname if kname.startswith("/dev/") else f"/dev/{kname}"
+    return smart_map.get(dev_path, "N/A")
 
 
 def _matches_mountpoint(mountpoint: str, candidate: str) -> bool:
@@ -145,7 +312,7 @@ def _parse_block_node(
     *,
     show_system_mounts: bool,
     include_smart: bool,
-    force_smart: bool,
+    smart_map: dict[str, str],
     filters: StorageConfig,
     parent_kname: str | None = None,
 ) -> BlockDevice | None:
@@ -180,7 +347,7 @@ def _parse_block_node(
                     findmnt_map,
                     show_system_mounts=show_system_mounts,
                     include_smart=include_smart,
-                    force_smart=force_smart,
+                    smart_map=smart_map,
                     filters=filters,
                     parent_kname=kname,
                 )
@@ -214,11 +381,10 @@ def _parse_block_node(
     if isinstance(model, str):
         model = model.strip() or None
 
-    smart_status = (
-        _get_smart_status(kname, dev_type, force_refresh=force_smart)
-        if include_smart
-        else "N/A"
-    )
+    if dev_type == "disk":
+        smart_status = _get_smart_status(kname, dev_type, smart_map) if include_smart else "N/A"
+    else:
+        smart_status = "—"
 
     return BlockDevice(
         name=name,
@@ -281,6 +447,7 @@ def get_storage_data(
         return StorageData(devices=(), unmounted_partitions=())
 
     findmnt_map = _get_findmnt_map()
+    smart_map = _load_smart_map(force_refresh=force_smart) if include_smart else {}
     devices: list[BlockDevice] = []
     for node in raw_devices:
         if isinstance(node, dict):
@@ -289,7 +456,7 @@ def get_storage_data(
                 findmnt_map,
                 show_system_mounts=show_system_mounts,
                 include_smart=include_smart,
-                force_smart=force_smart,
+                smart_map=smart_map,
                 filters=filters,
             )
             if parsed is not None:

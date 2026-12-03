@@ -32,7 +32,7 @@ class BlockDevice:
     read_only: bool
     transport: str | None       # "nvme", "sata", "usb", etc.
     model: str | None
-    smart_status: str           # "PASSED", "FAILED", "N/A"
+    smart_status: str           # "OK", "WARN", "FAILING", "Disabled", "N/A", "—"
     children: tuple["BlockDevice", ...] = field(default_factory=tuple)
 
 
