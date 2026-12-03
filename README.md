@@ -12,7 +12,7 @@ A lightweight, keyboard-driven terminal system dashboard (TUI) for Linux built w
 - **4. Network** – Interfaces (state, MAC, IPv4/IPv6, link speed, RX/TX, VPN detection), default gateway & DNS, and SMB/NFS/SSHFS shares (`findmnt` + `/etc/fstab`).
 - **5. Devices** – Batteries, USB peripherals, and PCIe controllers/cards (`lsusb` + `lspci`).
 - **6. Services** – `systemd` system state, failed units list, running services, and a scrollable `systemctl status` log viewer.
-- **7. Environment** – OS/kernel identity, uptime, desktop/Wayland session, shell, editor, terminal, Python version, and `PATH`.
+- **7. Environment** – OS/kernel identity, uptime, desktop/Wayland session, shell, editor, terminal, Python version, key system/XDG/display/developer variables, `PATH` entries with existence checks, and a masked table of all environment variables.
 - **8. Places** – Home, root, XDG user directories, mount directories, and custom TOML bookmarks with free-space reporting, terminal file manager launch, and subshell spawn.
 
 ## Requirements

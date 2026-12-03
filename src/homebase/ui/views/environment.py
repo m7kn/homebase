@@ -1,4 +1,4 @@
-"""Environment view (category 7): OS/runtime identity, session, tooling, and PATH."""
+"""Environment view (category 7): OS/runtime identity, session, tooling, and environment."""
 
 from collections.abc import Callable
 
@@ -10,9 +10,11 @@ from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
 from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, format_uptime, normalize_shortcut
 
+_MASKED_VALUE = "••••••••"
+
 
 class EnvironmentView(BaseView):
-    """OS identity, uptime, desktop session, and tooling configuration view."""
+    """OS identity, uptime, desktop session, tooling, and environment configuration view."""
 
     def __init__(self, strings: Strings, callbacks: ViewCallbacks) -> None:
         super().__init__(strings, callbacks)
@@ -43,13 +45,84 @@ class EnvironmentView(BaseView):
             (s.common.editor_label, data.editor),
             (s.common.terminal_label, data.terminal),
             (s.common.python_label, data.python_version),
-            (s.common.path_label, ":".join(data.path_entries)),
         ]
         widgets: list[urwid.Widget] = [
             SelectableRow(KeyValueRow(label, val), payload=val, hint_kind="none")
             for label, val in env_items
         ]
         return Card(s.environment.env_card_title, widgets)
+
+    def _build_key_variables_card(self, data: EnvironmentInfo) -> Card:
+        s = self._strings
+        widgets: list[urwid.Widget] = []
+        if not data.key_variables:
+            widgets.append(urwid.Text(("muted", s.common.no_data)))
+            return Card(s.environment.KEY_VARIABLES, widgets)
+
+        for name, value in data.key_variables:
+            widgets.append(
+                SelectableRow(
+                    KeyValueRow(name, value, label_width=22),
+                    payload=value,
+                    hint_kind="none",
+                )
+            )
+        return Card(s.environment.KEY_VARIABLES, widgets)
+
+    def _build_path_entries_card(self, data: EnvironmentInfo) -> Card:
+        s = self._strings
+        widgets: list[urwid.Widget] = []
+        if not data.path_entries:
+            widgets.append(urwid.Text(("muted", s.common.no_data)))
+            return Card(s.environment.PATH_ENTRIES, widgets)
+
+        for index, (entry, exists) in enumerate(data.path_entries, start=1):
+            if exists:
+                path_attr = "value"
+                marker = ""
+            else:
+                path_attr = "muted"
+                marker = s.environment.path_missing
+
+            row = urwid.Columns(
+                [
+                    ("fixed", 4, urwid.Text(("muted", f"{index:>3}"), align="right", wrap="clip")),
+                    ("weight", 1, urwid.Text((path_attr, entry), wrap="clip")),
+                    ("fixed", len(marker) + 1, urwid.Text(("warn", marker), wrap="clip")),
+                ],
+                dividechars=1,
+            )
+            widgets.append(SelectableRow(row, payload=entry, hint_kind="none"))
+        return Card(s.environment.PATH_ENTRIES, widgets)
+
+    def _build_all_variables_card(self, data: EnvironmentInfo) -> Card:
+        s = self._strings
+        widgets: list[urwid.Widget] = [
+            urwid.Columns(
+                [
+                    ("weight", 1, urwid.Text(("header", s.environment.VARIABLE), wrap="clip")),
+                    ("weight", 2, urwid.Text(("header", s.environment.VALUE), wrap="clip")),
+                ],
+                dividechars=1,
+            )
+        ]
+
+        if not data.all_variables:
+            widgets.append(urwid.Text(("muted", s.common.no_data)))
+            return Card(s.environment.ALL_VARIABLES, widgets)
+
+        for name, value in data.all_variables:
+            value_attr = "muted" if value == _MASKED_VALUE else "value"
+            row = urwid.Columns(
+                [
+                    ("weight", 1, urwid.Text(("key", name), wrap="clip")),
+                    ("weight", 2, urwid.Text((value_attr, value), wrap="clip")),
+                ],
+                dividechars=1,
+            )
+            widgets.append(SelectableRow(row, payload=value, hint_kind="none"))
+
+        return Card(s.environment.ALL_VARIABLES, widgets)
 
     def _rebuild(self) -> None:
         if self._data is None:
@@ -58,6 +131,9 @@ class EnvironmentView(BaseView):
         cards: list[urwid.Widget] = [
             self._build_runtime_card(self._data),
             self._build_env_card(self._data),
+            self._build_key_variables_card(self._data),
+            self._build_path_entries_card(self._data),
+            self._build_all_variables_card(self._data),
         ]
         self._replace_items(cards)
 

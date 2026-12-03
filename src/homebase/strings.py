@@ -103,6 +103,12 @@ class ServicesStrings:
 class EnvironmentStrings:
     runtime_card_title: str
     env_card_title: str
+    KEY_VARIABLES: str
+    PATH_ENTRIES: str
+    ALL_VARIABLES: str
+    VARIABLE: str
+    VALUE: str
+    path_missing: str
 
 
 @dataclass(frozen=True)
@@ -180,7 +186,6 @@ class CommonStrings:
     editor_label: str
     terminal_label: str
     python_label: str
-    path_label: str
     systemd_state_label: str
     col_interface: str
     col_source: str
@@ -309,6 +314,12 @@ EN = Strings(
     environment=EnvironmentStrings(
         runtime_card_title="System & Runtime",
         env_card_title="Environment & Tooling",
+        KEY_VARIABLES="Key Environment Variables",
+        PATH_ENTRIES="PATH Entries",
+        ALL_VARIABLES="All Environment Variables",
+        VARIABLE="Variable",
+        VALUE="Value",
+        path_missing="[Missing]",
     ),
     places=PlacesStrings(
         places_card_title="Quick Access Places",
@@ -378,7 +389,6 @@ EN = Strings(
         editor_label="Editor",
         terminal_label="Terminal",
         python_label="Python",
-        path_label="PATH",
         systemd_state_label="System State",
         col_interface="Interface",
         col_source="Source",

@@ -177,7 +177,9 @@ class EnvironmentInfo:
     editor: str
     terminal: str
     python_version: str
-    path_entries: tuple[str, ...]
+    key_variables: list[tuple[str, str]]
+    path_entries: list[tuple[str, bool]]
+    all_variables: list[tuple[str, str]]
 
 
 @dataclass(frozen=True)
