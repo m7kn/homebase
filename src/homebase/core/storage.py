@@ -1,6 +1,7 @@
 """Block device, partition, mountpoint, SMART status, and udisksctl actions."""
 
 import os
+import re
 from typing import Any
 
 from homebase.config import StorageConfig
@@ -313,6 +314,35 @@ def _get_smart_status(kname: str, dev_type: str, smart_map: dict[str, str]) -> s
     return smart_map.get(dev_path, "N/A")
 
 
+def _read_io_scheduler(kname: str) -> str | None:
+    path = f"/sys/block/{kname}/queue/scheduler"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read().strip()
+    except OSError:
+        return None
+    if not text:
+        return None
+    match = re.search(r"\[([^\]]+)\]", text)
+    if match is not None:
+        return match.group(1)
+    tokens = text.split()
+    return tokens[0] if tokens else None
+
+
+def _read_trim_supported(kname: str) -> bool | None:
+    path = f"/sys/block/{kname}/queue/discard_max_bytes"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read().strip()
+    except OSError:
+        return None
+    try:
+        return int(text) > 0
+    except ValueError:
+        return None
+
+
 def _matches_mountpoint(mountpoint: str, candidate: str) -> bool:
     """Match an exact mountpoint or a path nested beneath it."""
     if not candidate:
@@ -444,8 +474,16 @@ def _parse_block_node(
 
     if dev_type == "disk":
         smart_status = _get_smart_status(kname, dev_type, smart_map) if include_smart else "N/A"
+        if kname.startswith(("loop", "zram", "ram", "sr")):
+            io_scheduler = None
+            trim_supported = None
+        else:
+            io_scheduler = _read_io_scheduler(kname)
+            trim_supported = _read_trim_supported(kname)
     else:
         smart_status = "—"
+        io_scheduler = None
+        trim_supported = None
 
     return BlockDevice(
         name=name,
@@ -468,6 +506,8 @@ def _parse_block_node(
         smart_status=smart_status,
         btrfs_subvolume=btrfs_subvolume,
         btrfs_compress=btrfs_compress,
+        io_scheduler=io_scheduler,
+        trim_supported=trim_supported,
         children=tuple(parsed_children),
     )
 

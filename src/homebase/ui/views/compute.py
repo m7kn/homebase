@@ -6,7 +6,7 @@ import urwid
 
 from homebase.config import AppConfig
 from homebase.core import compute
-from homebase.models import ComputeInfo, CpuInfo
+from homebase.models import ComputeInfo, CpuInfo, ProcessInfo
 from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
 from homebase.ui.widgets import (
@@ -241,6 +241,53 @@ class ComputeView(BaseView):
             )
         return Card(s.compute.sensors_card_title, widgets)
 
+    def _build_process_table(
+        self,
+        title: str,
+        processes: tuple[ProcessInfo, ...],
+    ) -> list[urwid.Widget]:
+        s = self._strings
+        widgets: list[urwid.Widget] = [
+            urwid.Text(("header", title)),
+            urwid.Columns(
+                [
+                    ("fixed", 8, urwid.Text(("header", s.common.col_pid), wrap="clip")),
+                    ("weight", 2, urwid.Text(("header", s.common.col_name), wrap="clip")),
+                    ("fixed", 9, urwid.Text(("header", s.compute.col_cpu), align="right", wrap="clip")),
+                    ("fixed", 12, urwid.Text(("header", s.compute.col_memory), align="right", wrap="clip")),
+                ],
+                dividechars=1,
+            ),
+        ]
+        for process in processes:
+            row = urwid.Columns(
+                [
+                    ("fixed", 8, urwid.Text(str(process.pid), wrap="clip")),
+                    ("weight", 2, urwid.Text(process.name, wrap="clip")),
+                    ("fixed", 9, urwid.Text(f"{process.cpu_percent:5.1f}%", align="right", wrap="clip")),
+                    ("fixed", 12, urwid.Text(self._fmt(process.rss_bytes), align="right", wrap="clip")),
+                ],
+                dividechars=1,
+            )
+            widgets.append(SelectableRow(row, payload=process, hint_kind="none"))
+        return widgets
+
+    def _build_top_processes_card(self, data: ComputeInfo) -> Card:
+        s = self._strings
+        widgets: list[urwid.Widget] = []
+        if not data.top_cpu_processes and not data.top_memory_processes:
+            widgets.append(urwid.Text(("muted", s.compute.no_processes)))
+            return Card(s.compute.top_processes_card_title, widgets)
+
+        widgets.extend(
+            self._build_process_table(s.compute.top_cpu_label, data.top_cpu_processes)
+        )
+        widgets.append(urwid.Divider("─"))
+        widgets.extend(
+            self._build_process_table(s.compute.top_memory_label, data.top_memory_processes)
+        )
+        return Card(s.compute.top_processes_card_title, widgets)
+
     def _rebuild(self) -> None:
         if self._data is None:
             self._replace_items([])
@@ -251,6 +298,8 @@ class ComputeView(BaseView):
             self._build_gpu_card(self._data),
             self._build_sensors_card(self._data),
         ]
+        if self._config.compute.show_top_processes:
+            cards.append(self._build_top_processes_card(self._data))
         self._replace_items(cards)
 
     def _set_power_profile(self, profile: str) -> None:

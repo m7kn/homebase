@@ -1,6 +1,7 @@
 """Immutable data models shared between core collectors and UI views."""
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,8 @@ class BlockDevice:
     smart_status: str           # "OK", "WARN", "FAILING", "Disabled", "N/A", "—"
     btrfs_subvolume: str | None = None
     btrfs_compress: str | None = None
+    io_scheduler: str | None = None
+    trim_supported: bool | None = None
     children: tuple["BlockDevice", ...] = field(default_factory=tuple)
 
 
@@ -151,12 +154,22 @@ class AudioOutput:
     backend: str = ""
 
 
+@dataclass(slots=True)
+class ProcessInfo:
+    pid: int
+    name: str
+    cpu_percent: float
+    rss_bytes: int
+
+
 @dataclass(frozen=True)
 class ComputeInfo:
     cpu: CpuInfo
     memory: MemoryInfo
     gpus: tuple[GpuInfo, ...]
     sensors: tuple[SensorReading, ...]
+    top_cpu_processes: tuple[ProcessInfo, ...] = ()
+    top_memory_processes: tuple[ProcessInfo, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -251,6 +264,29 @@ class ContainerInfo:
     runtime: str
 
 
+@dataclass(slots=True)
+class ScheduledTimer:
+    unit: str
+    next_run: str
+    last_run: str
+    activates: str
+    scope: str = "system"
+
+
+@dataclass(slots=True)
+class CronEntry:
+    schedule: str
+    command: str
+    source: str
+
+
+@dataclass(slots=True)
+class ScheduledTasks:
+    timers: tuple[ScheduledTimer, ...] = ()
+    cron: tuple[CronEntry, ...] = ()
+    scope: str = "system"
+
+
 @dataclass(frozen=True)
 class ServicesInfo:
     system_state: str
@@ -259,6 +295,7 @@ class ServicesInfo:
     scope: str = "system"
     containers: tuple[ContainerInfo, ...] = ()
     container_runtime: str | None = None
+    scheduled: ScheduledTasks | None = None
 
 
 @dataclass(frozen=True)
@@ -284,6 +321,33 @@ class PlaceItem:
     exists: bool
     avail_bytes: int | None
     total_bytes: int | None
+    is_trash: bool = False
+    trash_items: int | None = None
+    trash_bytes: int | None = None
+
+
+@dataclass(slots=True)
+class SystemParamEntry:
+    key: str
+    value: str
+    source: str
+
+
+@dataclass(slots=True)
+class ConfigFileEntry:
+    name: str
+    path: str
+    scope: Literal["system", "user"]
+    size_bytes: int | None
+    modified: str
+    readable: bool
+
+
+@dataclass(slots=True)
+class SysConfigSnapshot:
+    params: tuple[SystemParamEntry, ...]
+    system_files: tuple[ConfigFileEntry, ...]
+    user_files: tuple[ConfigFileEntry, ...]
 
 
 @dataclass(frozen=True)

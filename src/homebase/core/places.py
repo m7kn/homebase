@@ -3,6 +3,7 @@
 import getpass
 import os
 from pathlib import Path
+import shutil
 
 from homebase.config import PlacesConfig
 from homebase.core.runner import check_tool, run_command
@@ -124,6 +125,67 @@ def mount_iso(path: Path) -> ActionResult:
     return ActionResult(success=True, message=message)
 
 
+def trash_files_dir() -> Path:
+    """Resolve the XDG Trash ``files`` directory."""
+    data_home = os.environ.get("XDG_DATA_HOME", "").strip()
+    base = Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
+    return base / "Trash" / "files"
+
+
+def get_trash_info() -> tuple[int, int]:
+    """Return ``(item_count, total_bytes)`` for the XDG Trash."""
+    files_dir = trash_files_dir()
+    if not files_dir.is_dir():
+        return 0, 0
+    count = 0
+    total = 0
+    try:
+        entries = os.scandir(files_dir)
+    except OSError:
+        return 0, 0
+    with entries:
+        for entry in entries:
+            count += 1
+            try:
+                if entry.is_symlink():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    total += calculate_dir_size(Path(entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    total += entry.stat(follow_symlinks=False).st_size
+            except OSError:
+                continue
+    return count, total
+
+
+def empty_trash() -> ActionResult:
+    """Permanently remove all XDG Trash items and their metadata."""
+    files_dir = trash_files_dir()
+    info_dir = files_dir.parent / "info"
+    if not files_dir.is_dir():
+        return ActionResult(success=True, message="0")
+
+    removed = 0
+    for directory in (files_dir, info_dir):
+        if not directory.is_dir():
+            continue
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.path, ignore_errors=True)
+                else:
+                    os.unlink(entry.path)
+            except OSError:
+                continue
+            if directory == files_dir:
+                removed += 1
+    return ActionResult(success=True, message=str(removed))
+
+
 def get_places(config: PlacesConfig | None = None) -> tuple[PlaceItem, ...]:
     """Build quick-access places from defaults, XDG directories, and TOML bookmarks."""
     filters = config if config is not None else PlacesConfig()
@@ -172,5 +234,23 @@ def get_places(config: PlacesConfig | None = None) -> tuple[PlaceItem, ...]:
         if filters.hide_missing and not item.exists:
             continue
         items.append(item)
+
+    trash_dir = trash_files_dir()
+    if filters.show_defaults and str(trash_dir) not in seen_paths:
+        trash_item = _stat_place("Trash", str(trash_dir))
+        if not (filters.hide_missing and not trash_item.exists):
+            count, total = get_trash_info()
+            items.append(
+                PlaceItem(
+                    name=trash_item.name,
+                    path=trash_item.path,
+                    exists=trash_item.exists,
+                    avail_bytes=trash_item.avail_bytes,
+                    total_bytes=trash_item.total_bytes,
+                    is_trash=True,
+                    trash_items=count,
+                    trash_bytes=total,
+                )
+            )
 
     return tuple(items)

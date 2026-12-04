@@ -53,11 +53,15 @@ class ModalDialog(urwid.WidgetWrap):
         desired_rows: int,
         on_close: Callable[[], None],
         close_keys: tuple[str, ...] = ("esc",),
+        activate_keys: tuple[str, ...] = ("enter",),
         on_activate: Callable[[urwid.Widget | None], None] | None = None,
         on_category: Callable[[int], None] | None = None,
     ) -> None:
         self._on_close = on_close
         self._close_keys = frozenset(close_keys)
+        self._activate_keys = frozenset(
+            normalize_shortcut(key) for key in activate_keys
+        )
         self._on_activate = on_activate
         self._on_category = on_category
         self._body = body
@@ -87,11 +91,16 @@ class ModalDialog(urwid.WidgetWrap):
         if key in self._close_keys or normalize_shortcut(key) in self._close_keys:
             self._on_close()
             return None
-        if self._on_category is not None and key in {str(i) for i in range(1, 9)}:
-            self._on_close()
-            self._on_category(int(key))
-            return None
-        if key == "enter" and self._on_activate is not None:
+        if self._on_category is not None:
+            category_key = "10" if key == "0" else key
+            if category_key in {str(i) for i in range(1, 11)}:
+                self._on_close()
+                self._on_category(int(category_key))
+                return None
+        if (
+            normalize_shortcut(key) in self._activate_keys
+            and self._on_activate is not None
+        ):
             focused = None
             if isinstance(self._body, urwid.ListBox):
                 focused, _ = self._body.body.get_focus()
@@ -137,6 +146,8 @@ def build_action_menu_modal(
         (6, sb.services),
         (7, sb.environment),
         (8, sb.places),
+        (9, sb.config),
+        (10, sb.settings),
     ]
     for cid, label in cat_entries:
         items.append(

@@ -8,11 +8,21 @@ import time
 
 from homebase.config import ComputeConfig
 from homebase.core.runner import check_tool, run_command, run_json
-from homebase.models import ComputeInfo, CpuInfo, GpuInfo, MemoryInfo, SensorReading
+from homebase.models import (
+    ComputeInfo,
+    CpuInfo,
+    GpuInfo,
+    MemoryInfo,
+    ProcessInfo,
+    SensorReading,
+)
 
 _PREV_CPU_TIMES: tuple[int, int] | None = None
 _STATIC_GPU_PCI: list[dict[str, str]] | None = None
 _POWER_PROFILE_LINE = re.compile(r"^\s*\*?\s*([a-zA-Z0-9_-]+)\s*:")
+_PROC_CPU_STATE: dict[str, object] | None = None
+_CLOCK_TICKS = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+_PAGE_SIZE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 
 
 
@@ -447,6 +457,131 @@ def get_sensors() -> tuple[SensorReading, ...]:
     return tuple(readings)
 
 
+def _read_process_stat(pid: int) -> tuple[str, int, int] | None:
+    """Return ``(name, cpu_ticks, rss_pages)`` from /proc/<pid>/stat."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    left = text.find("(")
+    right = text.rfind(")")
+    if left < 0 or right <= left:
+        return None
+    name = text[left + 1 : right]
+    fields = text[right + 2 :].split()
+    if len(fields) < 22:
+        return None
+    try:
+        utime = int(fields[11])
+        stime = int(fields[12])
+        rss_pages = int(fields[21])
+    except (IndexError, ValueError):
+        return None
+    return name, utime + stime, max(0, rss_pages)
+
+
+def _read_process_rss_bytes(pid: int, fallback_pages: int) -> int:
+    try:
+        text = Path(f"/proc/{pid}/status").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return fallback_pages * _PAGE_SIZE
+    for line in text.splitlines():
+        if not line.startswith("VmRSS:"):
+            continue
+        parts = line.split()
+        if len(parts) >= 2:
+            try:
+                return int(parts[1]) * 1024
+            except ValueError:
+                break
+    return fallback_pages * _PAGE_SIZE
+
+
+def _snapshot_processes() -> dict[int, tuple[str, int, int]]:
+    snapshot: dict[int, tuple[str, int, int]] = {}
+    try:
+        entries = os.scandir("/proc")
+    except OSError:
+        return snapshot
+    with entries:
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            stat = _read_process_stat(int(entry.name))
+            if stat is not None:
+                snapshot[int(entry.name)] = stat
+    return snapshot
+
+
+def get_top_processes(
+    count: int = 5,
+) -> tuple[tuple[ProcessInfo, ...], tuple[ProcessInfo, ...]]:
+    """Return ``(top_cpu, top_memory)`` process snapshots from /proc."""
+    global _PROC_CPU_STATE
+
+    limit = max(1, min(50, int(count)))
+    first = _snapshot_processes()
+    first_times = _read_proc_stat_times()
+    first_total = first_times[1] if first_times is not None else 0
+    if _PROC_CPU_STATE is None:
+        time.sleep(0.05)
+        current = _snapshot_processes()
+        previous = first
+        previous_total = first_total
+    else:
+        current = first
+        previous = _PROC_CPU_STATE.get("procs", {})
+        if not isinstance(previous, dict):
+            previous = {}
+        previous_total_obj = _PROC_CPU_STATE.get("total", 0)
+        previous_total = int(previous_total_obj) if isinstance(previous_total_obj, int) else 0
+
+    stat_times = _read_proc_stat_times()
+    current_total = stat_times[1] if stat_times is not None else 0
+    delta_total = max(1, current_total - previous_total)
+    logical_cores = os.cpu_count() or 1
+
+    _PROC_CPU_STATE = {"procs": current, "total": current_total}
+
+    cpu_values: list[tuple[int, str, float, int]] = []
+    for pid, (name, ticks, rss_pages) in current.items():
+        prev_ticks = previous.get(pid, (name, ticks, rss_pages))[1]
+        delta_ticks = max(0, ticks - prev_ticks)
+        cpu_percent = (delta_ticks / delta_total) * logical_cores * 100.0
+        cpu_values.append((pid, name, round(cpu_percent, 1), rss_pages))
+
+    top_cpu_candidates = sorted(cpu_values, key=lambda item: item[2], reverse=True)[:limit]
+    top_mem_candidates = sorted(cpu_values, key=lambda item: item[3], reverse=True)[:limit]
+    candidates = {item[0]: item for item in (*top_cpu_candidates, *top_mem_candidates)}
+
+    rss_bytes = {
+        pid: _read_process_rss_bytes(pid, item[3])
+        for pid, item in candidates.items()
+    }
+
+    top_cpu = tuple(
+        ProcessInfo(
+            pid=pid,
+            name=name,
+            cpu_percent=cpu_percent,
+            rss_bytes=rss_bytes.get(pid, rss_pages * _PAGE_SIZE),
+        )
+        for pid, name, cpu_percent, rss_pages in top_cpu_candidates
+    )
+    top_memory = tuple(
+        ProcessInfo(
+            pid=pid,
+            name=name,
+            cpu_percent=cpu_percent,
+            rss_bytes=rss_bytes.get(pid, rss_pages * _PAGE_SIZE),
+        )
+        for pid, name, cpu_percent, rss_pages in sorted(
+            top_mem_candidates, key=lambda item: rss_bytes.get(item[0], 0), reverse=True
+        )
+    )
+    return top_cpu, top_memory
+
+
 def get_compute_data(
     *,
     force_static: bool = False,
@@ -458,10 +593,16 @@ def get_compute_data(
     raw metrics are always returned in canonical units (bytes and Celsius).
     Display conversion and threshold colouring happen in the UI layer.
     """
-    _ = config
+    filters = config if config is not None else ComputeConfig()
+    top_cpu: tuple[ProcessInfo, ...] = ()
+    top_memory: tuple[ProcessInfo, ...] = ()
+    if filters.show_top_processes:
+        top_cpu, top_memory = get_top_processes(filters.top_processes_count)
     return ComputeInfo(
         cpu=get_cpu_info(),
         memory=get_memory_info(),
         gpus=get_gpu_info(force_static=force_static),
         sensors=get_sensors(),
+        top_cpu_processes=top_cpu,
+        top_memory_processes=top_memory,
     )

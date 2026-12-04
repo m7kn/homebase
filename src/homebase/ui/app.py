@@ -13,11 +13,18 @@ import urwid
 from homebase.config import (
     AppConfig,
     VALID_THEMES,
+    VALID_VIEWS,
+    config_signature,
+    load_config,
     resolve_config_path,
     save_theme_preset,
+    update_config_values,
+    update_custom_places,
+    validate_config_file,
     view_id_for_name,
+    write_default_config,
 )
-from homebase.core import actions, export, services, storage
+from homebase.core import actions, export, runner, services, storage
 from homebase.models import ActionResult, BlockDevice
 from homebase.strings import get_strings
 from homebase.ui.footer import Footer
@@ -41,15 +48,23 @@ from homebase.ui.widgets import normalize_shortcut
 from homebase.ui.views import (
     BaseView,
     ComputeView,
+    ConfigView,
     DevicesView,
     EnvironmentView,
     NetworkView,
     OverviewView,
     PlacesView,
     ServicesView,
+    SettingsView,
     StorageView,
     ViewCallbacks,
 )
+
+_CONFIG_WATCH_INTERVAL = 1.5
+_REFRESH_FIELD_BY_VIEW = {
+    "config": "sysconfig",
+    "settings": "settings",
+}
 
 
 def _reset_keyboard_protocol() -> None:
@@ -117,11 +132,13 @@ class HomebaseApp(ViewCallbacks):
         self.show_system_mounts = False
         self.sidebar_width = max(8, config.ui.sidebar_width)
         self.loop: urwid.MainLoop | None = None
-        self._refresh_alarm: Any = None
+        self._view_refresh_alarm: Any = None
+        self._config_watch_alarm: Any = None
+        self._config_sig = config_signature(self._config_path)
         self._active_category = max(
             1,
             min(
-                8,
+                10,
                 initial_category
                 if initial_category is not None
                 else view_id_for_name(config.general.default_view),
@@ -173,6 +190,8 @@ class HomebaseApp(ViewCallbacks):
             6: ServicesView(self.strings, self, config=self.config),
             7: EnvironmentView(self.strings, self, config=self.config),
             8: PlacesView(self.strings, self, config=self.config),
+            9: ConfigView(self.strings, self, config=self.config),
+            10: SettingsView(self.strings, self, config=self.config),
         }
 
     @property
@@ -201,7 +220,8 @@ class HomebaseApp(ViewCallbacks):
         old_view = self.views.get(self._active_category)
         if old_view is not None:
             old_view.deactivate_filter(clear=True)
-        self._active_category = max(1, min(8, category_id))
+        self._cancel_view_refresh()
+        self._active_category = max(1, min(10, category_id))
         view = self.views[self._active_category]
         self._content_holder.original_widget = view
         if refresh:
@@ -209,6 +229,7 @@ class HomebaseApp(ViewCallbacks):
             self._safe_refresh_view(view, force_static=force_static or is_first)
             self._loaded_views.add(self._active_category)
         self._update_footer_hints()
+        self._schedule_view_refresh()
 
     def _safe_refresh_view(self, view: BaseView, *, force_static: bool) -> None:
         try:
@@ -229,6 +250,9 @@ class HomebaseApp(ViewCallbacks):
         f = self.strings.footer
         if self._columns.focus_position == 0:
             self.footer.set_hints(f.menu_hints)
+            self.footer.set_auto_refresh(self._view_refresh_interval())
+            if self._view_refresh_alarm is None and not self._should_pause_refresh():
+                self._schedule_view_refresh()
             return
 
         hint_kind = self.active_view.get_focused_hint_kind()
@@ -236,13 +260,19 @@ class HomebaseApp(ViewCallbacks):
             "partition_unmounted": f.partition_unmounted_hints,
             "partition_mounted": f.partition_mounted_hints,
             "place": f.place_hints,
+            "trash": f.trash_hints,
             "network": f.network_hints,
             "network_share": f.network_share_hints,
             "service": f.service_hints,
+            "scheduled": f.scheduled_hints,
             "bluetooth": f.bluetooth_hints,
             "listening_port": f.listening_port_hints,
             "container": f.container_hints,
             "environment": f.environment_hints,
+            "config": f.config_hints,
+            "config_file": f.config_hints,
+            "config_param": f.config_hints,
+            "setting": f.settings_hints,
         }
         allow_unmount = True
         row = self.active_view.get_focused_row()
@@ -262,6 +292,9 @@ class HomebaseApp(ViewCallbacks):
             allow_power_off=self._focused_power_off_allowed(),
             allow_unmount=allow_unmount,
         )
+        self.footer.set_auto_refresh(self._view_refresh_interval())
+        if self._view_refresh_alarm is None and not self._should_pause_refresh():
+            self._schedule_view_refresh()
 
     def _focused_power_off_allowed(self) -> bool:
         row = self.active_view.get_focused_row()
@@ -273,9 +306,15 @@ class HomebaseApp(ViewCallbacks):
     def is_unmount_protected(self, mountpoint: str | None) -> bool:
         return storage.is_protected_mountpoint(mountpoint, self.config.storage)
 
-    def request_confirmation(self, question: str, on_confirm: Callable[[], None]) -> None:
+    def request_confirmation(
+        self,
+        question: str,
+        on_confirm: Callable[[], None],
+        *,
+        always: bool = False,
+    ) -> None:
         """Ask for confirmation when enabled; otherwise run the action immediately."""
-        if not self.config.general.confirm_actions:
+        if not always and not self.config.general.confirm_actions:
             on_confirm()
             return
         dialog = build_confirm_modal(
@@ -398,6 +437,19 @@ class HomebaseApp(ViewCallbacks):
             action_label=self.strings.modals.act_open_shell,
         )
 
+    def edit_file(self, path: str) -> None:
+        self.show_status(
+            self.strings.status.edit_started.format(target=path)
+        )
+        self.redraw()
+        self._run_suspended(
+            lambda: actions.launch_editor(path),
+            action_label=self.strings.modals.act_edit_editor,
+        )
+
+    def empty_trash(self) -> None:
+        self.refresh_active(force_static=False)
+
     def _run_suspended(self, runner_fn: Callable[[], Any], *, action_label: str) -> None:
         if self.loop is None:
             return
@@ -474,6 +526,7 @@ class HomebaseApp(ViewCallbacks):
     # --- Modals ---
 
     def _show_modal(self, dialog: ModalDialog) -> None:
+        self._cancel_view_refresh()
         self._active_modal = dialog
         self._root_holder.original_widget = urwid.AttrMap(
             wrap_modal_overlay(dialog, self._frame),
@@ -484,6 +537,7 @@ class HomebaseApp(ViewCallbacks):
         self._active_modal = None
         self._root_holder.original_widget = self._frame_body
         self._update_footer_hints()
+        self._schedule_view_refresh()
 
     def open_action_menu(self) -> None:
         ctx_actions = self.active_view.get_context_actions() if self._columns.focus_position == 1 else []
@@ -536,12 +590,170 @@ class HomebaseApp(ViewCallbacks):
         self.close_modal()
         ok, message = save_theme_preset(self._config_path, preset)
         if ok:
+            self._config_sig = config_signature(self._config_path)
             self.show_status(self.strings.status.theme_saved.format(preset=preset))
         else:
             self.show_status(
                 self.strings.status.theme_save_failed.format(reason=message),
                 is_error=True,
             )
+        self.redraw()
+
+    def _display_setting_value(self, value: Any) -> str:
+        if value is None:
+            return self.strings.settings.value_default
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, (list, tuple)):
+            if not value:
+                return self.strings.settings.list_empty
+            if all(hasattr(item, "name") and hasattr(item, "path") for item in value):
+                return ", ".join(f"{item.name}={item.path}" for item in value)
+            return ", ".join(str(item) for item in value)
+        if isinstance(value, float):
+            return f"{value:g}"
+        return str(value)
+
+    def apply_setting(
+        self,
+        section: str,
+        key: str,
+        value: Any,
+        *,
+        display: str | None = None,
+    ) -> bool:
+        """Persist one setting, update the active config, and apply side effects."""
+        section_obj = getattr(self.config, section, None)
+        if section_obj is None:
+            self.show_status(
+                self.strings.status.settings_save_failed.format(
+                    reason=f"unknown section {section!r}"
+                ),
+                is_error=True,
+            )
+            self.redraw()
+            return False
+        try:
+            updated_section = replace(section_obj, **{key: value})
+            updated_config = replace(self.config, **{section: updated_section})
+        except TypeError as exc:
+            self.show_status(
+                self.strings.status.settings_save_failed.format(reason=str(exc)),
+                is_error=True,
+            )
+            self.redraw()
+            return False
+
+        if section == "places" and key == "custom":
+            ok, message = update_custom_places(self._config_path, list(value))
+        else:
+            ok, message = update_config_values(
+                self._config_path,
+                {(section, key): value},
+            )
+        if not ok:
+            self.show_status(
+                self.strings.status.settings_save_failed.format(reason=message),
+                is_error=True,
+            )
+            self.redraw()
+            return False
+
+        self.config = updated_config
+        self._config_sig = config_signature(self._config_path)
+        self._apply_config_side_effects()
+        self._safe_refresh_view(self.active_view, force_static=False)
+        self._loaded_views.add(self._active_category)
+        shown = display if display is not None else self._display_setting_value(value)
+        self.show_status(
+            self.strings.status.settings_saved.format(
+                key=f"{section}.{key}",
+                value=shown,
+            )
+        )
+        self.redraw()
+        return True
+
+    def open_config_editor(self) -> None:
+        self.edit_file(str(self._config_path))
+
+    def reload_config(self) -> None:
+        """Reload config.toml from disk and apply every live side effect."""
+        new_config, warning = load_config(self._config_path)
+        self.config = new_config
+        self._config_sig = config_signature(self._config_path)
+        self._apply_config_side_effects()
+        self._safe_refresh_view(self.active_view, force_static=False)
+        self._loaded_views.add(self._active_category)
+        if warning:
+            self.show_status(
+                self.strings.status.config_reload_failed.format(reason=warning),
+                is_error=True,
+            )
+        else:
+            self.show_status(self.strings.settings.reloaded)
+        self.redraw()
+
+    def reset_config_defaults(self) -> None:
+        def _reset() -> None:
+            try:
+                write_default_config(self._config_path, force=True)
+            except OSError as exc:
+                self.show_status(
+                    self.strings.status.settings_save_failed.format(reason=str(exc)),
+                    is_error=True,
+                )
+                self.redraw()
+                return
+            self.reload_config()
+            self.show_status(self.strings.settings.reset_done)
+            self.redraw()
+
+        self.request_confirmation(
+            self.strings.settings.confirm_reset,
+            _reset,
+            always=True,
+        )
+
+    def _apply_mouse_support(self) -> None:
+        if self.loop is None:
+            return
+        enabled = bool(self.config.ui.mouse_support)
+        self.loop.handle_mouse = enabled
+        try:
+            self.loop.screen.set_mouse_tracking(enabled)
+        except Exception:
+            pass
+
+    def _apply_sidebar_width(self) -> None:
+        self.sidebar_width = max(8, self.config.ui.sidebar_width)
+        if self.sidebar.is_compact:
+            width = SIDEBAR_COMPACT_WIDTH
+        else:
+            width = self.sidebar_width
+        try:
+            self._columns.contents[0] = (
+                self.sidebar,
+                self._columns.options("given", width),
+            )
+        except (AttributeError, TypeError):
+            pass
+
+    def _apply_config_side_effects(self) -> None:
+        runner.set_default_timeout(self.config.general.command_timeout)
+        if self.loop is not None:
+            palette = get_palette(
+                self.config.theme.preset,
+                overrides=theme_overrides(self.config.theme),
+            )
+            self.loop.screen.register_palette(palette)
+        self._apply_mouse_support()
+        self._apply_sidebar_width()
+        self.footer.set_show_hints(self.config.ui.show_footer_hints)
+        for view in self.views.values():
+            view.set_config(self.config)
+        self._update_footer_hints()
+        self._schedule_view_refresh()
         self.redraw()
 
     def open_help_modal(self) -> None:
@@ -596,6 +808,7 @@ class HomebaseApp(ViewCallbacks):
 
     def _manual_refresh(self) -> None:
         self.refresh_active(force_static=True)
+        self._schedule_view_refresh()
         self.show_status(self.strings.common.refreshed)
 
     def _toggle_system_mounts(self) -> None:
@@ -619,6 +832,7 @@ class HomebaseApp(ViewCallbacks):
         self._update_footer_hints()
 
     def handle_unhandled_input(self, key: str) -> bool | None:
+        raw_key = key
         key = normalize_shortcut(key)
         if key == "window resize":
             if self.loop is not None:
@@ -633,6 +847,13 @@ class HomebaseApp(ViewCallbacks):
             self._quit_app()
 
         if key in ("f10", " ", ":"):
+            if (
+                key == " "
+                and self._columns.focus_position == 1
+                and getattr(self.active_view, "handles_space_key", False)
+                and self.active_view.handle_key(" ")
+            ):
+                return True
             self.open_action_menu()
             return True
 
@@ -643,10 +864,15 @@ class HomebaseApp(ViewCallbacks):
         if key == "/":
             if self._columns.focus_position == 0:
                 self.focus_content()
+            self._cancel_view_refresh()
             self.active_view.activate_filter()
             return True
 
-        if key == "t":
+        if key in ("0", ",", "f2") and not self._text_input_active():
+            self.sidebar.select_category(10, notify=True)
+            return True
+
+        if key == "t" and raw_key != "T":
             if (
                 self._columns.focus_position == 1
                 and self.active_view.filter_bar_active
@@ -659,7 +885,7 @@ class HomebaseApp(ViewCallbacks):
             self._export_report()
             return True
 
-        if key in ("1", "2", "3", "4", "5", "6", "7", "8"):
+        if key in ("1", "2", "3", "4", "5", "6", "7", "8", "9"):
             self.sidebar.select_category(int(key), notify=True)
             return True
 
@@ -673,9 +899,16 @@ class HomebaseApp(ViewCallbacks):
             and self.active_view.filter_query
         ):
             self.active_view.deactivate_filter(clear=True)
+            self._schedule_view_refresh()
             return True
 
         if key in ("shift tab", "left", "h", "esc") and self._columns.focus_position == 1:
+            if (
+                key == "left"
+                and getattr(self.active_view, "handles_horizontal_keys", False)
+                and self.active_view.handle_key(key)
+            ):
+                return True
             self.focus_sidebar()
             return True
 
@@ -697,17 +930,115 @@ class HomebaseApp(ViewCallbacks):
 
         return None
 
-    def _schedule_refresh(self) -> None:
-        interval = self.config.general.refresh_interval
-        if self.loop is None or interval <= 0:
-            return
-        self._refresh_alarm = self.loop.set_alarm_in(interval, self._on_refresh_timer)
+    def _view_name(self) -> str:
+        index = max(1, min(len(VALID_VIEWS), self._active_category))
+        return VALID_VIEWS[index - 1]
 
-    def _on_refresh_timer(self, _loop: urwid.MainLoop, _user_data: Any) -> None:
-        # Avoid stealing focus or disturbing data while a modal dialog is open.
-        if self._active_modal is None:
+    def _view_refresh_interval(self) -> float:
+        override = self.config.general.refresh_interval
+        if override > 0:
+            return override
+        name = self._view_name()
+        field = _REFRESH_FIELD_BY_VIEW.get(name, name)
+        try:
+            return float(getattr(self.config.refresh, field, 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _text_input_active(self) -> bool:
+        if (
+            self._columns.focus_position == 1
+            and self.active_view.filter_bar_active
+        ):
+            return True
+        return bool(getattr(self.active_view, "input_active", False))
+
+    def _should_pause_refresh(self) -> bool:
+        if not self.config.refresh.pause_refresh_when_unfocused_or_modal:
+            return False
+        if self._active_modal is not None:
+            return True
+        if self.active_view.filter_bar_active:
+            return True
+        return bool(getattr(self.active_view, "input_active", False))
+
+    def _cancel_view_refresh(self) -> None:
+        if self.loop is not None and self._view_refresh_alarm is not None:
+            try:
+                self.loop.remove_alarm(self._view_refresh_alarm)
+            except Exception:
+                pass
+        self._view_refresh_alarm = None
+        self.footer.set_auto_refresh(None)
+
+    def _schedule_view_refresh(self) -> None:
+        self._cancel_view_refresh()
+        if self.loop is None:
+            return
+        if self._should_pause_refresh():
+            self.footer.set_auto_refresh(None)
+            return
+        interval = self._view_refresh_interval()
+        if interval <= 0:
+            self.footer.set_auto_refresh(None)
+            return
+        self.footer.set_auto_refresh(interval)
+        self._view_refresh_alarm = self.loop.set_alarm_in(
+            interval,
+            self._on_view_refresh_timer,
+        )
+
+    def _on_view_refresh_timer(self, _loop: urwid.MainLoop, _user_data: Any) -> None:
+        self._view_refresh_alarm = None
+        if not self._should_pause_refresh():
             self.refresh_active(force_static=False)
-        self._schedule_refresh()
+        self._schedule_view_refresh()
+
+    def _schedule_config_watch(self) -> None:
+        if self.loop is None:
+            return
+        if self._config_watch_alarm is not None:
+            try:
+                self.loop.remove_alarm(self._config_watch_alarm)
+            except Exception:
+                pass
+        self._config_watch_alarm = self.loop.set_alarm_in(
+            _CONFIG_WATCH_INTERVAL,
+            self._on_config_watch_timer,
+        )
+
+    def _on_config_watch_timer(self, _loop: urwid.MainLoop, _user_data: Any) -> None:
+        self._config_watch_alarm = None
+        self._check_config_changes()
+        self._schedule_config_watch()
+
+    def _check_config_changes(self) -> None:
+        current = config_signature(self._config_path)
+        if current is None or current == self._config_sig:
+            return
+        error = validate_config_file(self._config_path)
+        if error is not None:
+            self._config_sig = current
+            self.show_status(
+                self.strings.status.config_reload_failed.format(reason=error),
+                is_error=True,
+            )
+            return
+
+        new_config, warning = load_config(self._config_path)
+        self._config_sig = current
+        self.config = new_config
+        self._apply_config_side_effects()
+        self._safe_refresh_view(self.active_view, force_static=False)
+        self._loaded_views.add(self._active_category)
+        if warning:
+            self.show_status(
+                self.strings.status.config_reload_failed.format(reason=warning),
+                is_error=True,
+            )
+        else:
+            self.show_status(self.strings.status.config_reloaded)
+        self.redraw()
 
     def run(self) -> int:
         """Start the urwid MainLoop and return process exit code."""
@@ -720,10 +1051,13 @@ class HomebaseApp(ViewCallbacks):
             palette=palette,
             screen=_create_screen(),
             unhandled_input=self.handle_unhandled_input,
+            handle_mouse=self.config.ui.mouse_support,
         )
         cols, _ = self.loop.screen.get_cols_rows()
         self._apply_responsive_width(cols)
-        self._schedule_refresh()
+        self._apply_mouse_support()
+        self._schedule_view_refresh()
+        self._schedule_config_watch()
 
         _reset_keyboard_protocol()
         try:
@@ -731,12 +1065,18 @@ class HomebaseApp(ViewCallbacks):
         except KeyboardInterrupt:
             pass
         finally:
-            if self._refresh_alarm is not None:
+            for alarm_name in (
+                "_view_refresh_alarm",
+                "_config_watch_alarm",
+            ):
+                handle = getattr(self, alarm_name, None)
+                if handle is None:
+                    continue
                 try:
-                    self.loop.remove_alarm(self._refresh_alarm)
+                    self.loop.remove_alarm(handle)
                 except Exception:
                     pass
-                self._refresh_alarm = None
+                setattr(self, alarm_name, None)
         return 0
 
 

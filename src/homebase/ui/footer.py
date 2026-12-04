@@ -65,15 +65,40 @@ class Footer(urwid.WidgetWrap):
             align="right",
             wrap="clip",
         )
+        self._auto_text = urwid.Text("", align="right", wrap="clip")
 
         cols = urwid.Columns(
             [
                 ("weight", 1, urwid.Padding(self._left_text, left=1, right=1)),
+                ("pack", urwid.Padding(self._auto_text, left=1, right=1)),
                 ("pack", urwid.Padding(self._right_text, left=1, right=1)),
             ]
         )
         self._columns = cols
         super().__init__(urwid.AttrMap(cols, "footer"))
+
+    def set_show_hints(self, show_hints: bool) -> None:
+        """Apply the configured footer hint visibility."""
+        self._show_hints = show_hints
+        self._right_text.set_text(
+            _format_hint_markup(self._strings.footer.global_hints) if show_hints else ""
+        )
+        if self._warning:
+            return
+        if show_hints:
+            self._left_text.set_text(_format_hint_markup(self._current_hints))
+        else:
+            self._left_text.set_text("")
+
+    def set_auto_refresh(self, seconds: float | None) -> None:
+        """Show a subtle auto-refresh indicator for the active view."""
+        if seconds is None or seconds <= 0:
+            self._auto_text.set_text("")
+            return
+        interval = f"{seconds:g}"
+        self._auto_text.set_text(
+            ("footer_key", self._strings.footer.auto_refresh_label.format(interval=interval))
+        )
 
     def set_hints(self, hints: str, *, allow_power_off: bool = True, allow_unmount: bool = True) -> None:
         """Update persistent left-side contextual hints."""

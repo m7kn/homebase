@@ -1,11 +1,21 @@
 """Systemd service state, unit health, and container runtime collector."""
 
 import json
+import os
+from pathlib import Path
 from typing import Literal
 
 from homebase.config import ServicesConfig
 from homebase.core.runner import check_tool, run_command, run_json
-from homebase.models import ActionResult, ContainerInfo, ServicesInfo, SystemdUnit
+from homebase.models import (
+    ActionResult,
+    ContainerInfo,
+    CronEntry,
+    ScheduledTasks,
+    ScheduledTimer,
+    ServicesInfo,
+    SystemdUnit,
+)
 
 ServiceScope = Literal["system", "user"]
 ContainerAction = Literal["start", "stop", "restart"]
@@ -134,6 +144,116 @@ def _sort_with_pinned(units: tuple[SystemdUnit, ...], pinned: list[str]) -> tupl
 
 def _get_running_services(pinned: list[str], scope: str = "system") -> tuple[SystemdUnit, ...]:
     return _sort_with_pinned(_query_units("running", unit_type="service", scope=scope), pinned)
+
+
+def _timers_from_json(data: list[object], scope: str) -> tuple[ScheduledTimer, ...]:
+    timers: list[ScheduledTimer] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        unit = str(item.get("unit") or "")
+        if not unit:
+            continue
+        timers.append(
+            ScheduledTimer(
+                unit=unit,
+                next_run=str(item.get("next") or "—"),
+                last_run=str(item.get("last") or "—"),
+                activates=str(item.get("activates") or "—"),
+                scope=scope,
+            )
+        )
+    return tuple(timers)
+
+
+def get_scheduled_timers(scope: str = "system") -> tuple[ScheduledTimer, ...]:
+    """Collect systemd timers through ``systemctl list-timers`` JSON output."""
+    if not check_tool("systemctl"):
+        return ()
+    data, res = run_json(
+        [
+            "systemctl",
+            *_scope_args(scope),
+            "list-timers",
+            "--all",
+            "--no-pager",
+            "--output=json",
+        ]
+    )
+    if isinstance(data, list):
+        return _timers_from_json(data, scope)
+    if not res.ok:
+        return ()
+    return ()
+
+
+def _parse_cron_line(line: str, source: str) -> CronEntry | None:
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        return None
+    if "=" in stripped.split(None, 1)[0]:
+        return None
+
+    fields = stripped.split()
+    if not fields:
+        return None
+    if fields[0].startswith("@"):
+        schedule = fields[0]
+        command = " ".join(fields[1:])
+    elif source.startswith("/etc/cron.d/") or source == "/etc/crontab":
+        if len(fields) < 7:
+            return None
+        schedule = " ".join(fields[:6])
+        command = " ".join(fields[6:])
+    else:
+        if len(fields) < 6:
+            return None
+        schedule = " ".join(fields[:5])
+        command = " ".join(fields[5:])
+    if not command:
+        return None
+    return CronEntry(schedule=schedule, command=command, source=source)
+
+
+def _cron_entries() -> tuple[CronEntry, ...]:
+    entries: list[CronEntry] = []
+
+    user_res = run_command(["crontab", "-l"])
+    if user_res.ok and user_res.stdout.strip():
+        for line in user_res.stdout.splitlines():
+            entry = _parse_cron_line(line, "user crontab")
+            if entry is not None:
+                entries.append(entry)
+
+    system_sources = [Path("/etc/crontab")]
+    cron_d = Path("/etc/cron.d")
+    if cron_d.is_dir():
+        try:
+            system_sources.extend(sorted(cron_d.iterdir()))
+        except OSError:
+            pass
+
+    for source_path in system_sources:
+        try:
+            if not source_path.is_file() or not os.access(source_path, os.R_OK):
+                continue
+            text = source_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            entry = _parse_cron_line(line, str(source_path))
+            if entry is not None:
+                entries.append(entry)
+    return tuple(entries)
+
+
+def get_scheduled_tasks(scope: str = "system") -> ScheduledTasks:
+    """Collect systemd timers and readable cron entries."""
+    return ScheduledTasks(
+        timers=get_scheduled_timers(scope),
+        cron=_cron_entries(),
+        scope=scope,
+    )
 
 
 def detect_container_runtime() -> str | None:

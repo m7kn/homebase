@@ -14,7 +14,9 @@ A lightweight, keyboard-driven terminal system dashboard (TUI) for Linux built w
 - **6. Services** – `systemd` system and user unit views (`U` to toggle), failed units list, running services, a scrollable `systemctl status` log viewer, and Docker/Podman container overview with logs and start/stop/restart actions.
 - **7. Environment** – OS/kernel identity, uptime, desktop/Wayland session, shell, editor, terminal, Python version, key system/XDG/display/developer variables, `PATH` entries with existence checks, and a masked table of all environment variables.
 - **8. Places** – Home, root, XDG user directories, mount directories, and custom TOML bookmarks with free-space reporting, on-demand background directory sizing (`d`), rootless `.iso` loop mounting, configurable file manager launch, and subshell spawn.
-- **Global** – Incremental `/` filtering, `g`/`G` list jumps, a live-preview theme picker (`t`), and diagnostic report export (`e` or `--export json|md`) with sensitive-value masking.
+- **9. Config** – Active system parameters plus curated system and user configuration files, with read-only previews and `$EDITOR` launch.
+- **10. Settings** – Browse and edit every `config.toml` option in place: booleans, enums, colors, numbers, strings, lists, custom bookmarks, refresh intervals, and theme presets. Changes persist immediately and apply live.
+- **Global** – Incremental `/` filtering, `g`/`G` list jumps, a live-preview theme picker (`t`), `,` / `F2` to open Settings, and diagnostic report export (`e` or `--export json|md`) with sensitive-value masking.
 
 ## Requirements
 
@@ -72,7 +74,7 @@ PYTHONPATH=src python3 -m homebase
 - `--config PATH` – Load a custom TOML configuration file
 - `--init-config` – Create `config.toml` from the default template (`--force` to overwrite)
 - `--print-config` – Print the default TOML template to stdout and exit
-- `--category {1..8}` – Start directly on category `1–8`
+- `--category {1..10}` – Start directly on category `1–10`
 - `--check-core` – Run all core collectors and print a system summary
 - `--export {json,md}` – Print a full diagnostic report to stdout and exit
 
@@ -80,7 +82,8 @@ PYTHONPATH=src python3 -m homebase
 
 | Key | Action |
 | :--- | :--- |
-| `1` – `8` | Jump directly to category |
+| `1` – `9`, `0` | Jump directly to category (`9` = Config, `0` = Settings) |
+| `,` / `F2` | Open Category 10 (Settings) |
 | `Up` / `Down` or `j` / `k` | Navigate sidebar or items |
 | `g` / `G` | Jump to top / bottom of the active list |
 | `/` | Incremental list filter (`Esc` clears, `Enter` locks and returns to the list) |
@@ -136,8 +139,9 @@ found, `file_manager` stays empty and `xdg-open` is used.
 
 ### Sections
 
-- `[general]` – `default_view`, `refresh_interval` (0 = manual only), `command_timeout`, `confirm_actions`
-- `[ui]` – `sidebar_width`, `show_footer_hints`
+- `[general]` – `default_view` (all 10 category names), global `refresh_interval` override (0 = use per-category values), `command_timeout`, `confirm_actions`
+- `[ui]` – `sidebar_width`, `show_footer_hints`, `mouse_support`
+- `[refresh]` – per-category intervals for `overview`, `compute`, `storage`, `network`, `devices`, `services`, `environment`, `places`, `sysconfig` (category 9 Config), and `settings` (category 10 Settings); `0` = manual only
 - `[theme]` – `preset` (`dark` / `solarized` / `light` / `catppuccin` / `tokyo-night` / `nord` / `gruvbox` / `dracula`) plus optional `border`, `accent`, `ok`, `warn`, `err`, `muted`, `selected_bg`, `selected_fg` overrides
 - `[compute]` – `unit_system` (`binary` GiB/MiB or `decimal` GB/MB), `temp_unit` (`celsius` / `fahrenheit`), and `cpu_*`, `ram_*`, `temp_*` warn/crit thresholds
 - `[storage]` – loop/zram hiding, `excluded_fstypes`, `excluded_mountpoints`, `protected_mountpoints`, `usage_warn` / `usage_crit`, `file_manager` (empty = `xdg-open`, otherwise auto-detected terminal or graphical manager, e.g. `"yazi"` or `"thunar"`), and `file_manager_terminal` (`false` = graphical, launched silently in the background; `true` = terminal file manager such as `yazi`, `ranger`, `lf`, `mc`, `nnn`, `vifm`, run in the current terminal)
@@ -146,6 +150,7 @@ found, `file_manager` stays empty and `xdg-open` is used.
 - `[services]` – `show_running`, `pinned_units`, `ignored_failed_units`
 - `[environment]` – `extra_key_variables`, `mask_sensitive`, `sensitive_patterns`, `unmasked_whitelist`
 - `[places]` – `show_defaults`, `hide_missing`, and `[[places.custom]]` bookmarks
+- `[sysconfig]` – `extra_paths` and `max_preview_bytes` for the Config view
 
 ### Example
 
@@ -159,6 +164,20 @@ confirm_actions = false
 [ui]
 sidebar_width = 22
 show_footer_hints = true
+mouse_support = true
+
+[refresh]
+overview = 3.0
+compute = 2.0
+storage = 10.0
+network = 5.0
+devices = 5.0
+services = 5.0
+environment = 0.0
+places = 10.0
+sysconfig = 0.0      # Category 9 Config
+settings = 0.0       # Category 10 Settings
+pause_refresh_when_unfocused_or_modal = true
 
 [theme]
 preset = "dark"
@@ -216,6 +235,10 @@ hide_missing = false
 # [[places.custom]]
 # name = "Projects"
 # path = "~/projects"
+
+[sysconfig]
+extra_paths = []
+max_preview_bytes = 65536
 ```
 
 On first start `homebase` writes this template automatically (with the detected

@@ -188,3 +188,43 @@ def launch_shell(target_path: str, config: AppConfig) -> ActionResult:
         return ActionResult(success=proc.returncode == 0, message=target_path)
     except OSError as exc:
         return ActionResult(success=False, message=str(exc))
+
+
+def detect_editor(configured: str = "") -> list[str] | None:
+    """Resolve the editor command from config, $VISUAL, $EDITOR, or fallbacks."""
+    candidates = (
+        configured,
+        os.environ.get("VISUAL", ""),
+        os.environ.get("EDITOR", ""),
+        "nano",
+        "vi",
+    )
+    for candidate in candidates:
+        candidate = candidate.strip()
+        if not candidate:
+            continue
+        try:
+            parts = shlex.split(candidate)
+        except ValueError:
+            parts = candidate.split()
+        if not parts:
+            continue
+        resolved = check_tool(parts[0])
+        if resolved is not None:
+            return [resolved, *parts[1:]]
+    return None
+
+
+def launch_editor(target_path: str, configured: str = "") -> ActionResult:
+    """Open an existing file in the configured editor (blocking)."""
+    target = os.path.abspath(os.path.expanduser(target_path))
+    if not os.path.isfile(target):
+        return ActionResult(success=False, message=f"File not found: {target}")
+    editor = detect_editor(configured)
+    if editor is None:
+        return ActionResult(success=False, message="Missing editor: nano / vi")
+    try:
+        proc = subprocess.run([*editor, target], check=False)
+        return ActionResult(success=proc.returncode == 0, message=target)
+    except OSError as exc:
+        return ActionResult(success=False, message=str(exc))

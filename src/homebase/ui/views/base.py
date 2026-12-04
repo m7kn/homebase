@@ -34,7 +34,20 @@ class ViewCallbacks(Protocol):
     def on_view_focus_changed(self) -> None: ...
     def perform_storage_action(self, action: str, kname: str) -> ActionResult: ...
     def is_unmount_protected(self, mountpoint: str | None) -> bool: ...
-    def request_confirmation(self, question: str, on_confirm: Callable[[], None]) -> None: ...
+    def request_confirmation(self, question: str, on_confirm: Callable[[], None], *, always: bool = False) -> None: ...
+    def edit_file(self, path: str) -> None: ...
+    def empty_trash(self) -> None: ...
+    def apply_setting(
+        self,
+        section: str,
+        key: str,
+        value: Any,
+        *,
+        display: str | None = None,
+    ) -> bool: ...
+    def open_config_editor(self) -> None: ...
+    def reload_config(self) -> None: ...
+    def reset_config_defaults(self) -> None: ...
 
 
 class BaseView(urwid.WidgetWrap):
@@ -73,6 +86,10 @@ class BaseView(urwid.WidgetWrap):
         if not self._suppress_focus_signal:
             self._callbacks.on_view_focus_changed()
 
+    def set_config(self, config: AppConfig) -> None:
+        """Replace the in-memory configuration after a live reload."""
+        self._config = config
+
     def _filtered_items(self) -> list[urwid.Widget]:
         if not self._filter_query:
             return list(self._raw_items)
@@ -94,6 +111,8 @@ class BaseView(urwid.WidgetWrap):
         prev_focus = self._walker.focus
         prev_widget, _ = self._walker.get_focus()
         prev_inner_focus = prev_widget.pile.focus_position if isinstance(prev_widget, Card) else None
+        prev_offset_rows = getattr(self._listbox, "offset_rows", 0)
+        prev_inset_fraction = getattr(self._listbox, "inset_fraction", (0, 1))
 
         self._suppress_focus_signal = True
         try:
@@ -113,6 +132,11 @@ class BaseView(urwid.WidgetWrap):
                     pile_len = len(new_widget.pile.contents)
                     if 0 <= prev_inner_focus < pile_len and new_widget.pile.contents[prev_inner_focus][0].selectable():
                         new_widget.pile.focus_position = prev_inner_focus
+                try:
+                    self._listbox.offset_rows = prev_offset_rows
+                    self._listbox.inset_fraction = prev_inset_fraction
+                except (AttributeError, TypeError, ValueError):
+                    pass
         finally:
             self._suppress_focus_signal = False
         self._callbacks.on_view_focus_changed()

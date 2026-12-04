@@ -31,6 +31,10 @@ class PlacesView(BaseView):
     def _fmt(self, value: int | None) -> str:
         return format_bytes(value, unit_system=self._config.compute.unit_system)
 
+    def set_config(self, config: AppConfig) -> None:
+        super().set_config(config)
+        self._places_config = config.places
+
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
         self._items = places.get_places(self._places_config)
         self._rebuild()
@@ -66,12 +70,19 @@ class PlacesView(BaseView):
                     free_attr = "muted"
                     path_attr = "muted"
 
-                size_bytes = self._dir_sizes.get(item.path)
+                size_bytes = (
+                    item.trash_bytes
+                    if item.is_trash and item.exists and item.trash_bytes is not None
+                    else self._dir_sizes.get(item.path)
+                )
                 size_str = (
                     self._fmt(size_bytes)
                     if size_bytes is not None
                     else s.places.size_not_calculated
                 )
+                if item.is_trash and item.exists and item.trash_items is not None:
+                    free_str = s.places.trash_items.format(count=item.trash_items)
+                    free_attr = "ok" if item.trash_items else "muted"
                 row = urwid.Columns(
                     [
                         ("weight", 1, urwid.Text(("key", item.name), wrap="clip")),
@@ -81,7 +92,13 @@ class PlacesView(BaseView):
                     ],
                     dividechars=1,
                 )
-                widgets.append(SelectableRow(row, payload=item, hint_kind="place"))
+                widgets.append(
+                    SelectableRow(
+                        row,
+                        payload=item,
+                        hint_kind="trash" if item.is_trash else "place",
+                    )
+                )
 
         self._replace_items([Card(s.places.places_card_title, widgets)])
 
@@ -138,6 +155,45 @@ class PlacesView(BaseView):
         self._callbacks.refresh_active(force_static=False)
         self._callbacks.redraw()
 
+    def _empty_trash(self) -> None:
+        s = self._strings
+        self._callbacks.show_status(
+            s.status.working_target.format(
+                action=s.places.trash_empty,
+                target=s.places.trash_name,
+            )
+        )
+        self._callbacks.redraw()
+        res = places.empty_trash()
+        if not res.success:
+            self._callbacks.show_status(
+                s.status.action_failed.format(
+                    action=s.places.trash_empty,
+                    reason=res.message,
+                ),
+                is_error=True,
+            )
+            return
+        try:
+            count = int(res.message)
+        except ValueError:
+            count = 0
+        message = (
+            s.status.trash_emptied.format(count=count)
+            if count
+            else s.status.trash_empty_already
+        )
+        self._callbacks.show_status(message)
+        self._callbacks.refresh_active(force_static=False)
+        self._callbacks.redraw()
+
+    def _request_empty_trash(self) -> None:
+        self._callbacks.request_confirmation(
+            self._strings.modals.confirm_empty_trash,
+            self._empty_trash,
+            always=True,
+        )
+
     def handle_key(self, key: str) -> bool:
         key = normalize_shortcut(key)
         row = self.get_focused_row()
@@ -173,5 +229,9 @@ class PlacesView(BaseView):
         if item.path.lower().endswith(".iso"):
             actions_list.append(
                 (s.modals.act_mount_iso, "", lambda: self._mount_iso(item))
+            )
+        if item.is_trash:
+            actions_list.append(
+                (s.places.trash_empty, "", lambda: self._request_empty_trash())
             )
         return actions_list

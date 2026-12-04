@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import shutil
 import tomllib
+from typing import Any
 
 VALID_VIEWS = (
     "overview",
@@ -25,6 +26,8 @@ VALID_VIEWS = (
     "services",
     "environment",
     "places",
+    "config",
+    "settings",
 )
 VALID_THEMES = (
     "dark",
@@ -78,6 +81,27 @@ class GeneralConfig:
 class UiConfig:
     sidebar_width: int = 22
     show_footer_hints: bool = True
+    mouse_support: bool = True
+
+
+@dataclass(frozen=True)
+class RefreshConfig:
+    overview: float = 3.0
+    compute: float = 2.0
+    storage: float = 10.0
+    network: float = 5.0
+    devices: float = 5.0
+    services: float = 5.0
+    environment: float = 0.0
+    places: float = 10.0
+    sysconfig: float = 0.0
+    settings: float = 0.0
+    pause_refresh_when_unfocused_or_modal: bool = True
+
+    @property
+    def config(self) -> float:
+        """Legacy alias for the category 9 ``sysconfig`` refresh interval."""
+        return self.sysconfig
 
 
 @dataclass(frozen=True)
@@ -103,6 +127,8 @@ class ComputeConfig:
     ram_crit: float = 90.0
     temp_warn: float = 70.0
     temp_crit: float = 85.0
+    show_top_processes: bool = True
+    top_processes_count: int = 5
 
 
 @dataclass(frozen=True)
@@ -180,9 +206,16 @@ class PlacesConfig:
 
 
 @dataclass(frozen=True)
+class SysConfigConfig:
+    extra_paths: list[str] = field(default_factory=list)
+    max_preview_bytes: int = 65536
+
+
+@dataclass(frozen=True)
 class AppConfig:
     general: GeneralConfig = field(default_factory=GeneralConfig)
     ui: UiConfig = field(default_factory=UiConfig)
+    refresh: RefreshConfig = field(default_factory=RefreshConfig)
     theme: ThemeConfig = field(default_factory=ThemeConfig)
     compute: ComputeConfig = field(default_factory=ComputeConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
@@ -191,6 +224,7 @@ class AppConfig:
     services: ServicesConfig = field(default_factory=ServicesConfig)
     environment: EnvironmentConfig = field(default_factory=EnvironmentConfig)
     places: PlacesConfig = field(default_factory=PlacesConfig)
+    sysconfig: SysConfigConfig = field(default_factory=SysConfigConfig)
 
 
 # Backwards-compatible alias for modules that only need a bookmark entry.
@@ -226,7 +260,7 @@ def detect_default_file_manager() -> tuple[str, bool]:
 
 
 def view_id_for_name(name: str) -> int:
-    """Map a configured default view name to its category index (1-8)."""
+    """Map a configured default view name to its category index (1-10)."""
     return VIEW_IDS.get(str(name).strip().lower(), VIEW_IDS["overview"])
 
 
@@ -340,6 +374,32 @@ def _read_int(
     return value
 
 
+def _read_refresh_interval(
+    table: dict[str, object],
+    key: str,
+    default: float,
+    *,
+    section: str,
+    warnings: list[str],
+) -> float:
+    """Read a refresh interval, clamping invalid or negative values to 0.0."""
+    if key not in table:
+        return default
+    value = table[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        warnings.append(
+            f"[{section}] {key} must be a number; using 0.0 (manual refresh)"
+        )
+        return 0.0
+    result = float(value)
+    if not math.isfinite(result) or result < 0.0:
+        warnings.append(
+            f"[{section}] {key} must be a finite number >= 0.0; using 0.0 (manual refresh)"
+        )
+        return 0.0
+    return result
+
+
 def _read_str_list(
     table: dict[str, object],
     key: str,
@@ -370,13 +430,12 @@ def _parse_general(table: dict[str, object], warnings: list[str]) -> GeneralConf
             allowed=VALID_VIEWS,
             lowercase=True,
         ),
-        refresh_interval=_read_float(
+        refresh_interval=_read_refresh_interval(
             table,
             "refresh_interval",
             0.0,
             section="general",
             warnings=warnings,
-            minimum=0.0,
         ),
         command_timeout=_read_float(
             table,
@@ -412,6 +471,53 @@ def _parse_ui(table: dict[str, object], warnings: list[str]) -> UiConfig:
             "show_footer_hints",
             True,
             section="ui",
+            warnings=warnings,
+        ),
+        mouse_support=_read_bool(
+            table,
+            "mouse_support",
+            True,
+            section="ui",
+            warnings=warnings,
+        ),
+    )
+
+
+def _parse_refresh(table: dict[str, object], warnings: list[str]) -> RefreshConfig:
+    defaults = RefreshConfig()
+    if "sysconfig" in table:
+        sysconfig = _read_refresh_interval(
+            table,
+            "sysconfig",
+            defaults.sysconfig,
+            section="refresh",
+            warnings=warnings,
+        )
+    else:
+        # Accept the pre-category-10 key name without emitting a warning.
+        sysconfig = _read_refresh_interval(
+            table,
+            "config",
+            defaults.sysconfig,
+            section="refresh",
+            warnings=warnings,
+        )
+    return RefreshConfig(
+        overview=_read_refresh_interval(table, "overview", defaults.overview, section="refresh", warnings=warnings),
+        compute=_read_refresh_interval(table, "compute", defaults.compute, section="refresh", warnings=warnings),
+        storage=_read_refresh_interval(table, "storage", defaults.storage, section="refresh", warnings=warnings),
+        network=_read_refresh_interval(table, "network", defaults.network, section="refresh", warnings=warnings),
+        devices=_read_refresh_interval(table, "devices", defaults.devices, section="refresh", warnings=warnings),
+        services=_read_refresh_interval(table, "services", defaults.services, section="refresh", warnings=warnings),
+        environment=_read_refresh_interval(table, "environment", defaults.environment, section="refresh", warnings=warnings),
+        places=_read_refresh_interval(table, "places", defaults.places, section="refresh", warnings=warnings),
+        sysconfig=sysconfig,
+        settings=_read_refresh_interval(table, "settings", defaults.settings, section="refresh", warnings=warnings),
+        pause_refresh_when_unfocused_or_modal=_read_bool(
+            table,
+            "pause_refresh_when_unfocused_or_modal",
+            True,
+            section="refresh",
             warnings=warnings,
         ),
     )
@@ -465,6 +571,18 @@ def _parse_compute(table: dict[str, object], warnings: list[str]) -> ComputeConf
         ram_crit=_read_float(table, "ram_crit", 90.0, section="compute", warnings=warnings, minimum=0.0, maximum=100.0),
         temp_warn=_read_float(table, "temp_warn", 70.0, section="compute", warnings=warnings, minimum=0.0, maximum=200.0),
         temp_crit=_read_float(table, "temp_crit", 85.0, section="compute", warnings=warnings, minimum=0.0, maximum=200.0),
+        show_top_processes=_read_bool(
+            table, "show_top_processes", True, section="compute", warnings=warnings
+        ),
+        top_processes_count=_read_int(
+            table,
+            "top_processes_count",
+            5,
+            section="compute",
+            warnings=warnings,
+            minimum=1,
+            maximum=50,
+        ),
     )
     for label, warn, crit in (
         ("cpu", config.cpu_warn, config.cpu_crit),
@@ -640,6 +758,23 @@ def _parse_places(raw: dict[str, object], warnings: list[str]) -> PlacesConfig:
     return PlacesConfig(show_defaults=show_defaults, hide_missing=hide_missing, custom=custom)
 
 
+def _parse_sysconfig(table: dict[str, object], warnings: list[str]) -> SysConfigConfig:
+    return SysConfigConfig(
+        extra_paths=_read_str_list(
+            table, "extra_paths", lambda: [], section="sysconfig", warnings=warnings
+        ),
+        max_preview_bytes=_read_int(
+            table,
+            "max_preview_bytes",
+            65536,
+            section="sysconfig",
+            warnings=warnings,
+            minimum=1024,
+            maximum=10 * 1024 * 1024,
+        ),
+    )
+
+
 def load_config(config_path: str | Path | None = None) -> tuple[AppConfig, str | None]:
     """Load configuration from TOML.
 
@@ -667,6 +802,7 @@ def load_config(config_path: str | Path | None = None) -> tuple[AppConfig, str |
         config = AppConfig(
             general=_parse_general(_table(raw, "general", warnings), warnings),
             ui=_parse_ui(_table(raw, "ui", warnings), warnings),
+            refresh=_parse_refresh(_table(raw, "refresh", warnings), warnings),
             theme=_parse_theme(_table(raw, "theme", warnings), warnings),
             compute=_parse_compute(_table(raw, "compute", warnings), warnings),
             storage=_parse_storage(_table(raw, "storage", warnings), warnings),
@@ -675,6 +811,7 @@ def load_config(config_path: str | Path | None = None) -> tuple[AppConfig, str |
             services=_parse_services(_table(raw, "services", warnings), warnings),
             environment=_parse_environment(_table(raw, "environment", warnings), warnings),
             places=_parse_places(raw, warnings),
+            sysconfig=_parse_sysconfig(_table(raw, "sysconfig", warnings), warnings),
         )
     except Exception as exc:  # defensive: never let configuration kill startup
         return AppConfig(), f"invalid configuration in {path}: {exc}"
@@ -695,6 +832,213 @@ def _summarize_warnings(warnings: list[str], *, shown: int = 2, limit: int = 240
     return summary + suffix
 
 
+def config_signature(path: str | Path) -> tuple[int, int] | None:
+    """Return a lightweight ``(mtime_ns, size)`` signature for change detection."""
+    try:
+        stat = Path(path).expanduser().stat()
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+def has_config_changed(
+    path: str | Path,
+    last_sig: tuple[int, int] | None,
+) -> bool:
+    """Return True when the config file differs from the stored signature."""
+    return config_signature(path) != last_sig
+
+
+def validate_config_file(path: str | Path) -> str | None:
+    """Return a short error message when the file cannot be parsed as TOML."""
+    target = Path(path).expanduser()
+    try:
+        with target.open("rb") as handle:
+            tomllib.load(handle)
+    except OSError as exc:
+        return f"cannot read {target}: {exc}"
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, ValueError) as exc:
+        return f"invalid TOML in {target}: {exc}"
+    return None
+
+
+def _format_toml_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_format_toml_value(item) for item in value) + "]"
+    raise TypeError(f"unsupported TOML value: {value!r}")
+
+
+_SECTION_LINE_RE = re.compile(r"^\s*\[\[?(?P<name>[^\[\]]+?)\]\]?\s*(?:#.*)?$")
+_KEY_LINE_RE = re.compile(
+    r"^(?P<indent>\s*)(?P<key>[A-Za-z0-9_-]+)\s*=\s*"
+    r"(?P<value>.*?)(?P<comment>\s+#.*)?(?P<newline>\r?\n)?$"
+)
+
+
+def _update_toml_text(text: str, updates: dict[tuple[str, str], Any]) -> str:
+    lines = text.splitlines(keepends=True)
+    for (section, key), value in updates.items():
+        section_start: int | None = None
+        section_end = len(lines)
+        for index, line in enumerate(lines):
+            match = _SECTION_LINE_RE.match(line)
+            if match is None:
+                continue
+            name = match.group("name").strip()
+            if section_start is None:
+                if name == section:
+                    section_start = index
+                continue
+            section_end = index
+            break
+
+        if value is None:
+            if section_start is not None:
+                for index in range(section_start + 1, section_end):
+                    match = _KEY_LINE_RE.match(lines[index])
+                    if match is not None and match.group("key") == key:
+                        del lines[index]
+                        break
+            continue
+
+        formatted = _format_toml_value(value)
+
+        if section_start is None:
+            if lines and not lines[-1].endswith(("\n", "\r")):
+                lines[-1] += "\n"
+            if lines and lines[-1].strip():
+                lines.append("\n")
+            lines.append(f"[{section}]\n")
+            lines.append(f"{key} = {formatted}\n")
+            continue
+
+        replaced = False
+        for index in range(section_start + 1, section_end):
+            match = _KEY_LINE_RE.match(lines[index])
+            if match is None or match.group("key") != key:
+                continue
+            newline = match.group("newline") or ""
+            comment = match.group("comment") or ""
+            lines[index] = (
+                f'{match.group("indent")}{key} = {formatted}{comment}{newline}'
+            )
+            replaced = True
+            break
+
+        if not replaced:
+            header = lines[section_start]
+            if not header.endswith(("\n", "\r")):
+                lines[section_start] = header + "\n"
+            lines.insert(section_start + 1, f"{key} = {formatted}\n")
+    return "".join(lines)
+
+
+def update_config_values(
+    config_path: str | Path,
+    updates: dict[tuple[str, str], Any],
+) -> tuple[bool, str]:
+    """Update scalar TOML keys in place while preserving comments and tables."""
+    path = Path(config_path).expanduser()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+        else:
+            text = render_default_config()
+        updated = _update_toml_text(text, updates)
+        path.write_text(updated, encoding="utf-8")
+    except (OSError, UnicodeDecodeError, ValueError, TypeError) as exc:
+        return False, f"cannot write {path}: {exc}"
+    return True, str(path)
+
+
+def _update_custom_places_text(text: str, places: list[CustomPlace]) -> str:
+    """Replace ``[[places.custom]]`` blocks while preserving the rest of the file."""
+    lines = text.splitlines(keepends=True)
+
+    cleaned: list[str] = []
+    skipping_custom = False
+    for line in lines:
+        match = _SECTION_LINE_RE.match(line)
+        if match is not None:
+            name = match.group("name").strip()
+            if name == "places.custom":
+                skipping_custom = True
+                continue
+            skipping_custom = False
+        if not skipping_custom:
+            cleaned.append(line)
+    lines = cleaned
+
+    section_start: int | None = None
+    section_end = len(lines)
+    for index, line in enumerate(lines):
+        match = _SECTION_LINE_RE.match(line)
+        if match is None:
+            continue
+        name = match.group("name").strip()
+        if section_start is None:
+            if name == "places":
+                section_start = index
+            continue
+        section_end = index
+        break
+
+    blocks: list[str] = []
+    for place in places:
+        blocks.append("[[places.custom]]\n")
+        blocks.append(f"name = {_format_toml_value(place.name)}\n")
+        blocks.append(f"path = {_format_toml_value(place.path)}\n")
+        blocks.append("\n")
+
+    if section_start is None:
+        if not blocks:
+            return "".join(lines)
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            lines[-1] += "\n"
+        if lines and lines[-1].strip():
+            lines.append("\n")
+        lines.append("[places]\n")
+        lines.extend(blocks)
+        return "".join(lines)
+
+    if not blocks:
+        return "".join(lines)
+
+    insert_at = section_end
+    prefix: list[str] = []
+    if insert_at > 0 and lines[insert_at - 1].strip():
+        prefix.append("\n")
+    suffix: list[str] = ["\n"] if insert_at < len(lines) else []
+    lines[insert_at:insert_at] = [*prefix, *blocks, *suffix]
+    return "".join(lines)
+
+
+def update_custom_places(
+    config_path: str | Path,
+    places: list[CustomPlace],
+) -> tuple[bool, str]:
+    """Persist ``[[places.custom]]`` bookmarks without losing comments."""
+    path = Path(config_path).expanduser()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+        else:
+            text = render_default_config()
+        path.write_text(_update_custom_places_text(text, places), encoding="utf-8")
+    except (OSError, UnicodeDecodeError, ValueError, TypeError) as exc:
+        return False, f"cannot write {path}: {exc}"
+    return True, str(path)
+
+
 def render_default_config() -> str:
     """Return a fully commented default ``config.toml`` template."""
     file_manager, file_manager_terminal = detect_default_file_manager()
@@ -704,24 +1048,49 @@ def render_default_config() -> str:
 # Every key is optional; omitted keys keep the defaults shown here.
 
 [general]
-# overview | compute | storage | network | devices | services | environment | places
+# overview | compute | storage | network | devices | services | environment | places | config | settings
 default_view = "overview"
-# 0 = manual refresh only (r / F5); > 0 = automatic refresh in seconds
+# 0 = use the per-category [refresh] values; > 0 = override every category with this interval
 refresh_interval = 0.0
-# Timeout for external system commands, in seconds
+# Timeout for external system commands, in seconds (must be >= 0.1)
 command_timeout = 2.0
 # Ask for confirmation before unmounting volumes or powering off drives
 confirm_actions = false
 
 [ui]
+# Sidebar width in columns (integer 8-80)
 sidebar_width = 22
+# Show the contextual shortcut hints in the footer
 show_footer_hints = true
+# Enable mouse clicks and wheel scrolling in the TUI
+mouse_support = true
+
+[refresh]
+# Per-category automatic refresh interval in seconds (0 = manual refresh only).
+# Category mapping: 1 overview, 2 compute, 3 storage, 4 network, 5 devices,
+# 6 services, 7 environment, 8 places, 9 sysconfig/config, 10 settings.
+# general.refresh_interval > 0 overrides every value below.
+overview = 3.0
+compute = 2.0
+storage = 10.0
+network = 5.0
+devices = 5.0
+services = 5.0
+environment = 0.0
+places = 10.0
+# Category 9 (Config) refresh interval
+sysconfig = 0.0
+# Category 10 (Settings) refresh interval
+settings = 0.0
+# Pause automatic refreshes while a modal, the / filter bar, or a Settings input is open
+pause_refresh_when_unfocused_or_modal = true
 
 [theme]
 # dark | solarized | light | catppuccin | tokyo-night | nord | gruvbox | dracula
-# Switch live inside the TUI with: t
+# Switch live inside the TUI with: t, or from Category 10 (Settings)
 preset = "dark"
 # Optional color overrides (urwid color names, e.g. "light cyan", "dark red")
+# Leave a key deleted (or empty in Settings) to use the preset color.
 # border = "dark cyan"
 # accent = "light cyan"
 # ok = "light green"
@@ -736,19 +1105,29 @@ preset = "dark"
 unit_system = "binary"
 # celsius | fahrenheit
 temp_unit = "celsius"
+# Warning / critical thresholds in percent (0-100). *_warn must be <= *_crit.
 cpu_warn = 70.0
 cpu_crit = 90.0
 ram_warn = 75.0
 ram_crit = 90.0
+# Warning / critical temperature thresholds in degrees Celsius (0-200)
 temp_warn = 70.0
 temp_crit = 85.0
+# Show the Top CPU / Top Memory process tables
+show_top_processes = true
+# Number of processes to show in each Top Processes table (integer 1-50)
+top_processes_count = 5
 
 [storage]
+# Hide loop devices and zram block devices
 hide_loop_devices = true
 hide_zram = false
+# Filesystem types and mountpoints to exclude from the Storage view
 excluded_fstypes = ["squashfs"]
 excluded_mountpoints = []
+# Mountpoints that must never be unmounted from the TUI
 protected_mountpoints = ["/", "/boot", "/efi", "/home"]
+# Warning / critical usage thresholds in percent (0-100). usage_warn must be <= usage_crit.
 usage_warn = 75.0
 usage_crit = 90.0
 # Empty = xdg-open; otherwise a command, e.g. "thunar" or "dolphin"
@@ -775,6 +1154,7 @@ connectivity_domain = "example.com"
 hide_disconnected_bluetooth = false
 
 [services]
+# Show the running services table
 show_running = true
 # Pinned units are listed first
 pinned_units = []
@@ -782,13 +1162,18 @@ pinned_units = []
 ignored_failed_units = []
 
 [environment]
+# Extra variable names to show in Key Environment Variables
 extra_key_variables = []
+# Mask values whose variable names match sensitive_patterns
 mask_sensitive = true
 sensitive_patterns = ["KEY", "SECRET", "TOKEN", "PASSWORD", "PASS", "AUTH", "CREDENTIAL"]
+# Variables that are always shown unmasked
 unmasked_whitelist = ["SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS", "GPG_TTY"]
 
 [places]
+# Show the built-in XDG / system places
 show_defaults = true
+# Hide places whose directory does not exist
 hide_missing = false
 
 # Add custom bookmarks by uncommenting the block below:
@@ -799,6 +1184,12 @@ hide_missing = false
 # [[places.custom]]
 # name = "Notes"
 # path = "~/Documents/notes"
+
+[sysconfig]
+# Extra configuration files to list in the Config view (supports ~ expansion)
+extra_paths = []
+# Maximum number of bytes read for the read-only file preview modal (1024-10485760)
+max_preview_bytes = 65536
 """
 
 

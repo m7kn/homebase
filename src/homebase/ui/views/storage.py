@@ -174,6 +174,7 @@ class StorageView(BaseView):
         cards: list[urwid.Widget] = [
             Card(s.storage.mounted_section_title, tree_widgets),
             Card(s.storage.unmounted_section_title, unmounted_widgets),
+            self._make_io_card(),
         ]
         if self._data.zfs_status:
             healthy = "all pools are healthy" in self._data.zfs_status.lower()
@@ -227,6 +228,59 @@ class StorageView(BaseView):
         else:
             widgets.append(urwid.Text(("muted", self._strings.common.no_data)))
         return Card(st.SYSTEM_MOUNTS, widgets)
+
+    def _iter_physical_disks(self) -> list[BlockDevice]:
+        disks: list[BlockDevice] = []
+
+        def walk(devices: tuple[BlockDevice, ...]) -> None:
+            for dev in devices:
+                if dev.dev_type == "disk" and not dev.kname.startswith(
+                    ("loop", "zram", "ram", "sr")
+                ):
+                    disks.append(dev)
+                if dev.children:
+                    walk(dev.children)
+
+        if self._data is not None:
+            walk(self._data.devices)
+        return disks
+
+    def _make_io_card(self) -> Card:
+        st = self._strings.storage
+        widgets: list[urwid.Widget] = [
+            urwid.Columns(
+                [
+                    ("weight", 2, urwid.Text(("header", st.col_device), wrap="clip")),
+                    ("weight", 2, urwid.Text(("header", st.col_scheduler), wrap="clip")),
+                    ("weight", 2, urwid.Text(("header", st.col_trim), wrap="clip")),
+                ],
+                dividechars=1,
+            )
+        ]
+        disks = self._iter_physical_disks()
+        if not disks:
+            widgets.append(urwid.Text(("muted", st.io_no_devices)))
+            return Card(st.io_card_title, widgets)
+        for disk in disks:
+            if disk.trim_supported is True:
+                trim_text = st.trim_supported
+                trim_attr = "ok"
+            elif disk.trim_supported is False:
+                trim_text = st.trim_unsupported
+                trim_attr = "muted"
+            else:
+                trim_text = st.trim_unknown
+                trim_attr = "muted"
+            row = urwid.Columns(
+                [
+                    ("weight", 2, urwid.Text(("key", disk.name), wrap="clip")),
+                    ("weight", 2, urwid.Text(disk.io_scheduler or st.trim_unknown, wrap="clip")),
+                    ("weight", 2, urwid.Text((trim_attr, trim_text), wrap="clip")),
+                ],
+                dividechars=1,
+            )
+            widgets.append(SelectableRow(row, payload=disk, hint_kind="none"))
+        return Card(st.io_card_title, widgets)
 
     def handle_key(self, key: str) -> bool:
         key = normalize_shortcut(key)

@@ -27,6 +27,7 @@ from homebase.core import (
     runner,
     services,
     storage,
+    sysconfig,
     system_info,
 )
 from homebase.ui.app import run_app
@@ -37,7 +38,7 @@ def _detect_version() -> str:
     try:
         return package_version("homebase")
     except PackageNotFoundError:
-        return "0.3.0"
+        return "0.4.0"
 
 
 __version__ = _detect_version()
@@ -58,6 +59,72 @@ def _format_bytes(num_bytes: int | None, *, unit_system: str = "binary") -> str:
             return f"{value:.1f} {unit}"
         value /= step
     return f"{num_bytes} B"
+
+
+_COMPLETION_FLAGS = (
+    "--category",
+    "--export",
+    "--config",
+    "--init-config",
+    "--print-config",
+    "--check-core",
+    "--completions",
+    "--version",
+    "--help",
+    "--force",
+)
+
+
+def render_completions(shell: str) -> str:
+    """Return a ready-to-source completion script for the requested shell."""
+    formats = " ".join(export.VALID_FORMATS)
+    categories = " ".join(str(index) for index in range(1, 11))
+    flags = " ".join(_COMPLETION_FLAGS)
+    if shell == "bash":
+        return f"""_homebase_completions() {{
+    local cur="${{COMP_WORDS[COMP_CWORD]}}"
+    case "$cur" in
+        --export) COMPREPLY=( $(compgen -W "{formats}" -- "$cur") );;
+        --completions) COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") );;
+        --category) COMPREPLY=( $(compgen -W "{categories}" -- "$cur") );;
+        *) COMPREPLY=( $(compgen -W "{flags}" -- "$cur") );;
+    esac
+}}
+complete -F _homebase_completions homebase
+"""
+    if shell == "zsh":
+        return f"""#compdef homebase
+_homebase() {{
+    _arguments \\
+        '--category[Initial category index (1-10)]:category:({categories})' \\
+        '--export[Export a diagnostic report]:format:({formats})' \\
+        '--config[Path to TOML configuration file]:file:_files' \\
+        '--init-config[Write the default config template and exit]' \\
+        '--print-config[Print the default config template and exit]' \\
+        '--check-core[Run all core collectors and print a summary]' \\
+        '--completions[Print a shell completion script]:shell:(bash zsh fish)' \\
+        '--force[Overwrite an existing config with --init-config]' \\
+        '--version[Show version and exit]' \\
+        '--help[Show help and exit]'
+}}
+_homebase "$@"
+"""
+    if shell == "fish":
+        lines = [
+            "complete -c homebase -s h -l help -d 'Show help and exit'",
+            "complete -c homebase -l version -d 'Show version and exit'",
+            f"complete -c homebase -l category -d 'Initial category index (1-10)' -xa '{categories}'",
+            f"complete -c homebase -l export -d 'Export a diagnostic report' -xa '{formats}'",
+            "complete -c homebase -l config -d 'Path to TOML configuration file' -r",
+            "complete -c homebase -l init-config -d 'Write the default config template and exit'",
+            "complete -c homebase -l print-config -d 'Print the default config template and exit'",
+            "complete -c homebase -l check-core -d 'Run all core collectors and print a summary'",
+            "complete -c homebase -l completions -d 'Print a shell completion script' -xa 'bash zsh fish'",
+            "complete -c homebase -l force -d 'Overwrite an existing config with --init-config'",
+        ]
+        return "\n".join(lines) + "\n"
+    return ""
+
 
 
 def _run_check_core(config: AppConfig) -> int:
@@ -101,6 +168,13 @@ def _run_check_core(config: AppConfig) -> int:
         f"/{_format_bytes(comp.memory.swap_total_bytes, unit_system=unit_system)}"
     )
     print(f"  gpus={len(comp.gpus)} sensors={len(comp.sensors)}")
+    print(f"  top_cpu_processes={len(comp.top_cpu_processes)} top_memory_processes={len(comp.top_memory_processes)}")
+    for process in comp.top_cpu_processes:
+        print(
+            f"    * PID {process.pid} {process.name}: "
+            f"{process.cpu_percent:.1f}% CPU, "
+            f"{_format_bytes(process.rss_bytes, unit_system=unit_system)} RSS"
+        )
     for gpu in comp.gpus:
         print(
             f"    * GPU: {gpu.name} driver={gpu.driver} "
@@ -137,6 +211,11 @@ def _run_check_core(config: AppConfig) -> int:
         f"running_services={len(svc.running_services)} "
         f"containers={len(svc.containers)} runtime={svc.container_runtime or 'none'}"
     )
+    scheduled = services.get_scheduled_tasks()
+    print(
+        f"[ScheduledTasks] timers={len(scheduled.timers)} "
+        f"cron={len(scheduled.cron)} scope={scheduled.scope}"
+    )
 
     env = environment.get_environment_data(config.environment)
     print(
@@ -156,6 +235,20 @@ def _run_check_core(config: AppConfig) -> int:
             else "missing"
         )
         print(f"  - {place.name}: {place.path} ({status})")
+        if place.is_trash:
+            print(
+                f"    Trash: {place.trash_items or 0} items, "
+                f"{_format_bytes(place.trash_bytes, unit_system=unit_system)}"
+            )
+
+    sys_snapshot = sysconfig.get_sysconfig_snapshot(config.sysconfig)
+    print(
+        f"[SysConfigSnapshot] params={len(sys_snapshot.params)} "
+        f"system_files={len(sys_snapshot.system_files)} "
+        f"user_files={len(sys_snapshot.user_files)}"
+    )
+    for param in sys_snapshot.params:
+        print(f"  - {param.key}: {param.value} ({param.source})")
 
     overview = system_info.get_overview_data(
         config=config,
@@ -242,14 +335,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--category",
         type=int,
-        choices=range(1, 9),
+        choices=range(1, 11),
         default=None,
-        help="Initial category index (1-8)",
+        help="Initial category index (1-10)",
     )
     parser.add_argument(
         "--check-core",
         action="store_true",
         help="Run all core data collectors and print summary",
+    )
+    parser.add_argument(
+        "--completions",
+        choices=("bash", "zsh", "fish"),
+        default=None,
+        help="Print a ready-to-source shell completion script and exit",
     )
     parser.add_argument(
         "--export",
@@ -266,6 +365,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.print_config:
         sys.stdout.write(render_default_config())
+        return 0
+
+    if args.completions:
+        sys.stdout.write(render_completions(args.completions))
         return 0
 
     if args.init_config:

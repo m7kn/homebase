@@ -6,7 +6,14 @@ import urwid
 
 from homebase.config import AppConfig
 from homebase.core import services
-from homebase.models import ContainerInfo, ServicesInfo, SystemdUnit
+from homebase.models import (
+    ContainerInfo,
+    CronEntry,
+    ScheduledTasks,
+    ScheduledTimer,
+    ServicesInfo,
+    SystemdUnit,
+)
 from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
 from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, normalize_shortcut
@@ -23,10 +30,16 @@ class ServicesView(BaseView):
     ) -> None:
         super().__init__(strings, callbacks, config)
         self._data: ServicesInfo | None = None
+        self._scheduled: ScheduledTasks | None = None
         self._scope = "system"
+        self._mode = "units"
 
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
         self._data = services.get_services_data(self._config.services, scope=self._scope)
+        if self._mode == "scheduled":
+            self._scheduled = services.get_scheduled_tasks(self._scope)
+        else:
+            self._scheduled = None
         self._rebuild()
 
     def _build_systemd_card(self, data: ServicesInfo) -> Card:
@@ -198,7 +211,103 @@ class ServicesView(BaseView):
         self._scope = "user" if self._scope == "system" else "system"
         self._callbacks.refresh_active(force_static=False)
 
+    def _build_scheduled_card(self, scheduled: ScheduledTasks) -> Card:
+        s = self._strings
+        widgets: list[urwid.Widget] = [
+            urwid.Text(("header", s.services.timers_title)),
+        ]
+        if not scheduled.timers:
+            widgets.append(urwid.Text(("muted", s.services.no_timers)))
+        else:
+            widgets.append(
+                urwid.Columns(
+                    [
+                        ("weight", 2, urwid.Text(("header", s.common.col_unit), wrap="clip")),
+                        ("weight", 2, urwid.Text(("header", s.services.col_next_run), wrap="clip")),
+                        ("weight", 2, urwid.Text(("header", s.services.col_last_run), wrap="clip")),
+                        ("weight", 2, urwid.Text(("header", s.services.col_activates), wrap="clip")),
+                    ],
+                    dividechars=1,
+                )
+            )
+            for timer in scheduled.timers:
+                row = urwid.Columns(
+                    [
+                        ("weight", 2, urwid.Text(("key", timer.unit), wrap="clip")),
+                        ("weight", 2, urwid.Text(timer.next_run, wrap="clip")),
+                        ("weight", 2, urwid.Text(("muted", timer.last_run), wrap="clip")),
+                        ("weight", 2, urwid.Text(("muted", timer.activates), wrap="clip")),
+                    ],
+                    dividechars=1,
+                )
+                widgets.append(
+                    SelectableRow(row, payload=timer, hint_kind="scheduled")
+                )
+
+        widgets.extend(
+            [
+                urwid.Divider("─"),
+                urwid.Text(("header", s.services.cron_title)),
+            ]
+        )
+        if not scheduled.cron:
+            widgets.append(urwid.Text(("muted", s.services.no_cron)))
+        else:
+            widgets.append(
+                urwid.Columns(
+                    [
+                        ("weight", 2, urwid.Text(("header", s.services.col_schedule), wrap="clip")),
+                        ("weight", 3, urwid.Text(("header", s.services.col_command), wrap="clip")),
+                        ("weight", 2, urwid.Text(("header", s.common.col_source), wrap="clip")),
+                    ],
+                    dividechars=1,
+                )
+            )
+            for entry in scheduled.cron:
+                row = urwid.Columns(
+                    [
+                        ("weight", 2, urwid.Text(("key", entry.schedule), wrap="clip")),
+                        ("weight", 3, urwid.Text(entry.command, wrap="clip")),
+                        ("weight", 2, urwid.Text(("muted", entry.source), wrap="clip")),
+                    ],
+                    dividechars=1,
+                )
+                widgets.append(
+                    SelectableRow(row, payload=entry, hint_kind="scheduled")
+                )
+
+        return Card(s.services.scheduled_card_title, widgets)
+
+    def _open_scheduled_details(self, entry: ScheduledTimer | CronEntry) -> None:
+        s = self._strings
+        if isinstance(entry, ScheduledTimer):
+            title = s.modals.unit_status_title.format(unit=entry.unit)
+            text = (
+                f"{s.services.col_next_run}: {entry.next_run}\n"
+                f"{s.services.col_last_run}: {entry.last_run}\n"
+                f"{s.services.col_activates}: {entry.activates}\n"
+                f"{s.services.col_scope}: {entry.scope}"
+            )
+        else:
+            title = s.services.cron_title
+            text = (
+                f"{s.services.col_schedule}: {entry.schedule}\n"
+                f"{s.services.col_command}: {entry.command}\n"
+                f"{s.common.col_source}: {entry.source}"
+            )
+        self._callbacks.open_text_modal(title, text)
+
+    def _toggle_mode(self) -> None:
+        self._mode = "scheduled" if self._mode == "units" else "units"
+        self._callbacks.refresh_active(force_static=False)
+
     def _rebuild(self) -> None:
+        if self._mode == "scheduled":
+            if self._scheduled is None:
+                self._replace_items([])
+                return
+            self._replace_items([self._build_scheduled_card(self._scheduled)])
+            return
         if self._data is None:
             self._replace_items([])
             return
@@ -213,11 +322,27 @@ class ServicesView(BaseView):
 
     def handle_key(self, key: str) -> bool:
         key = normalize_shortcut(key)
+        if key == "t":
+            self._toggle_mode()
+            return True
         if key == "u":
             self._toggle_scope()
             return True
         row = self.get_focused_row()
         if row is None:
+            return False
+        if isinstance(row.payload, (ScheduledTimer, CronEntry)):
+            if key in ("enter", "o"):
+                self._open_scheduled_details(row.payload)
+                return True
+            if key == "c":
+                value = (
+                    row.payload.unit
+                    if isinstance(row.payload, ScheduledTimer)
+                    else row.payload.command
+                )
+                self._callbacks.copy_text(value)
+                return True
             return False
         if isinstance(row.payload, ContainerInfo):
             if key in ("enter", "o"):
@@ -242,6 +367,21 @@ class ServicesView(BaseView):
         if row is None:
             return []
         s = self._strings
+        if isinstance(row.payload, (ScheduledTimer, CronEntry)):
+            entry = row.payload
+            value = entry.unit if isinstance(entry, ScheduledTimer) else entry.command
+            return [
+                (
+                    s.modals.act_view_details,
+                    "Enter",
+                    lambda e=entry: self._open_scheduled_details(e),
+                ),
+                (
+                    s.modals.act_copy_value,
+                    "c",
+                    lambda: self._callbacks.copy_text(value),
+                ),
+            ]
         if isinstance(row.payload, ContainerInfo):
             container = row.payload
             return [
