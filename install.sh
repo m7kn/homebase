@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${HOMEBASE_REPO:-<OWNER>/homebase}"
+REPO="${HOMEBASE_REPO:-m7kn/homebase}"
 BINARY_NAME="homebase"
 ASSET_NAME="homebase-linux-x86_64"
 CHECKSUM_NAME="${ASSET_NAME}.sha256"
@@ -127,7 +127,7 @@ else
         RELEASE_JSON="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases")"
         VERSION="$(printf '%s\n' "$RELEASE_JSON" | grep -m1 '"tag_name":' | cut -d '"' -f 4)"
         if [[ -z "$VERSION" ]]; then
-            log_error "Could not determine release version from GitHub API."
+            log_error "No releases found for ${REPO}."
             exit 1
         fi
     fi
