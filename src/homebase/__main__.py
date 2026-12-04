@@ -36,7 +36,7 @@ def _detect_version() -> str:
     try:
         return package_version("homebase")
     except PackageNotFoundError:
-        return "0.1.0"
+        return "0.2.0"
 
 
 __version__ = _detect_version()
