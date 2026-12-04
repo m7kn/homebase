@@ -224,6 +224,7 @@ class ModalStrings:
     act_run_diagnostics: str
     theme_title: str
     theme_hint: str
+    theme_presets: tuple[tuple[str, str], ...]
     act_theme: str
     confirm_remove_device: str
     confirm_container_action: str
@@ -553,6 +554,16 @@ EN = Strings(
         act_run_diagnostics="Run connectivity diagnostics",
         theme_title="Theme Picker",
         theme_hint="[Up/Down/j/k] Live preview  [Enter/Esc] Save & close",
+        theme_presets=(
+            ("dark", "Dark"),
+            ("solarized", "Solarized"),
+            ("light", "Light"),
+            ("catppuccin", "Catppuccin Mocha"),
+            ("tokyo-night", "Tokyo Night"),
+            ("nord", "Nord"),
+            ("gruvbox", "Gruvbox Dark"),
+            ("dracula", "Dracula"),
+        ),
         act_theme="Theme picker (live preview)",
         confirm_remove_device="Remove Bluetooth device {target}?",
         confirm_container_action="{action} container {target}?",

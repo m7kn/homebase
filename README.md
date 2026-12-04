@@ -138,7 +138,7 @@ found, `file_manager` stays empty and `xdg-open` is used.
 
 - `[general]` – `default_view`, `refresh_interval` (0 = manual only), `command_timeout`, `confirm_actions`
 - `[ui]` – `sidebar_width`, `show_footer_hints`
-- `[theme]` – `preset` (`dark` / `solarized` / `light`) plus optional `border`, `accent`, `ok`, `warn`, `err`, `muted`, `selected_bg`, `selected_fg` overrides
+- `[theme]` – `preset` (`dark` / `solarized` / `light` / `catppuccin` / `tokyo-night` / `nord` / `gruvbox` / `dracula`) plus optional `border`, `accent`, `ok`, `warn`, `err`, `muted`, `selected_bg`, `selected_fg` overrides
 - `[compute]` – `unit_system` (`binary` GiB/MiB or `decimal` GB/MB), `temp_unit` (`celsius` / `fahrenheit`), and `cpu_*`, `ram_*`, `temp_*` warn/crit thresholds
 - `[storage]` – loop/zram hiding, `excluded_fstypes`, `excluded_mountpoints`, `protected_mountpoints`, `usage_warn` / `usage_crit`, `file_manager` (empty = `xdg-open`, otherwise auto-detected terminal or graphical manager, e.g. `"yazi"` or `"thunar"`), and `file_manager_terminal` (`false` = graphical, launched silently in the background; `true` = terminal file manager such as `yazi`, `ranger`, `lf`, `mc`, `nnn`, `vifm`, run in the current terminal)
 - `[network]` – `hide_loopback`, `hide_virtual` (`veth*`, `docker*`, `virbr*`, `br-*`), `show_listening_ports`, `hide_localhost_ports`, `check_public_ip`, `connectivity_domain`

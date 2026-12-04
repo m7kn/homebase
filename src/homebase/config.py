@@ -26,7 +26,16 @@ VALID_VIEWS = (
     "environment",
     "places",
 )
-VALID_THEMES = ("dark", "solarized", "light")
+VALID_THEMES = (
+    "dark",
+    "solarized",
+    "light",
+    "catppuccin",
+    "tokyo-night",
+    "nord",
+    "gruvbox",
+    "dracula",
+)
 VALID_UNIT_SYSTEMS = ("binary", "decimal")
 VALID_TEMP_UNITS = ("celsius", "fahrenheit")
 
@@ -709,7 +718,7 @@ sidebar_width = 22
 show_footer_hints = true
 
 [theme]
-# dark | solarized | light
+# dark | solarized | light | catppuccin | tokyo-night | nord | gruvbox | dracula
 # Switch live inside the TUI with: t
 preset = "dark"
 # Optional color overrides (urwid color names, e.g. "light cyan", "dark red")

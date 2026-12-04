@@ -182,9 +182,10 @@ def build_theme_picker_modal(
     on_commit: Callable[[str], None],
 ) -> ModalDialog:
     """Build the live-preview theme picker modal from ``presets``."""
+    labels = dict(strings.modals.theme_presets)
     items: list[urwid.Widget] = [
         SelectableRow(
-            urwid.Text(f" {preset.capitalize()}"),
+            urwid.Text(f" {labels.get(preset, preset.capitalize())}"),
             payload=preset,
             normal_attr="modal_item",
             focus_attr="modal_focus",
