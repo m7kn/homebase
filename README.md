@@ -9,12 +9,12 @@ A lightweight, keyboard-driven terminal system dashboard (TUI) for Linux built w
 - **1. Overview** – System identity with reboot-required detection, interactive drives/partitions list, CPU/RAM/Swap/GPU resource snapshot, and active network status.
 - **2. Compute** – CPU details & frequencies, governor, `power-profiles-daemon` active/available profiles with on-demand switching, memory/swap, GPU & VRAM (`nvidia-smi` / AMD DRM sysfs), and hwmon temperature/fan sensors.
 - **3. Storage** – Hierarchical block device tree (`lsblk` + `findmnt` + `udisksctl` SMART), Btrfs subvolume/compression notes, ZFS pool health (`zpool status -x`), unmounted volume discovery, system/virtual mount toggle, passwordless D-Bus `udisksctl` mount / unmount / safe power-off (with interactive Polkit auth fallback), and UUID clipboard copy.
-- **4. Network** – Interfaces (state, MAC, IPv4/IPv6, link speed, RX/TX, VPN detection), default gateway & DNS, SMB/NFS/SSHFS shares (`findmnt` + `/etc/fstab`), a listening TCP/UDP ports table (`ss` with `/proc/net/*` fallback), on-demand connectivity diagnostics (`t`), and WireGuard/Tailscale peer status.
+- **4. Network** – Interfaces (state, MAC, IPv4/IPv6, link speed, RX/TX, VPN detection), default gateway & DNS, SMB/NFS/SSHFS shares (`findmnt` + `/etc/fstab`), a listening TCP/UDP ports table (`ss` with `/proc/net/*` fallback), on-demand connectivity diagnostics (`n`), and WireGuard/Tailscale peer status.
 - **5. Devices** – Batteries, USB peripherals, PCIe controllers/cards (`lsusb` + `lspci`), Bluetooth controllers/devices with connect/disconnect/power/remove actions, and the default audio output/volume (`wpctl` with `pactl` fallback).
 - **6. Services** – `systemd` system and user unit views (`U` to toggle), failed units list, running services, a scrollable `systemctl status` log viewer, and Docker/Podman container overview with logs and start/stop/restart actions.
 - **7. Environment** – OS/kernel identity, uptime, desktop/Wayland session, shell, editor, terminal, Python version, key system/XDG/display/developer variables, `PATH` entries with existence checks, and a masked table of all environment variables.
 - **8. Places** – Home, root, XDG user directories, mount directories, and custom TOML bookmarks with free-space reporting, on-demand background directory sizing (`d`), rootless `.iso` loop mounting, configurable file manager launch, and subshell spawn.
-- **Global** – Incremental `/` filtering, `g`/`G` list jumps, and diagnostic report export (`e` or `--export json|md`) with sensitive-value masking.
+- **Global** – Incremental `/` filtering, `g`/`G` list jumps, a live-preview theme picker (`t`), and diagnostic report export (`e` or `--export json|md`) with sensitive-value masking.
 
 ## Requirements
 
@@ -92,7 +92,8 @@ PYTHONPATH=src python3 -m homebase
 | `P` | Safely power off removable drive (`udisksctl power-off`) |
 | `c` | Copy primary identifier (UUID, IP, MAC, unit, path, value) |
 | `d` | Calculate the selected place's directory size in the background |
-| `t` | Run on-demand network connectivity diagnostics (Network) |
+| `t` | Open the live-preview theme picker |
+| `n` | Run on-demand network connectivity diagnostics (Network) |
 | `U` | Toggle system / user `systemd` units (Services) |
 | `e` | Export a diagnostic Markdown report to `~/homebase-report.md` |
 | `.` | Toggle system & virtual mounts visibility (`tmpfs`, `proc`, `sysfs`, etc.) |

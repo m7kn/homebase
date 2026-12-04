@@ -31,11 +31,13 @@ class FooterStrings:
     partition_unmounted_hints: str
     partition_mounted_hints: str
     place_hints: str
+    network_hints: str
     network_share_hints: str
     service_hints: str
     bluetooth_hints: str
     listening_port_hints: str
     container_hints: str
+    environment_hints: str
 
 
 @dataclass(frozen=True)
@@ -220,6 +222,9 @@ class ModalStrings:
     act_export_report: str
     act_set_power_profile: str
     act_run_diagnostics: str
+    theme_title: str
+    theme_hint: str
+    act_theme: str
     confirm_remove_device: str
     confirm_container_action: str
     filter_hint: str
@@ -248,6 +253,8 @@ class StatusMessages:
     iso_mounted: str
     report_saved: str
     report_failed: str
+    theme_saved: str
+    theme_save_failed: str
     working: str
     working_target: str
     missing_directory: str
@@ -366,16 +373,18 @@ EN = Strings(
         places_short="8 Plc",
     ),
     footer=FooterStrings(
-        global_hints="[F10] Menu  [?] Help  [q] Quit",
+        global_hints="[F10] Menu  [?] Help  [/] Filter  [t] Theme  [e] Export  [q] Quit",
         menu_hints="[1-8] Category  [Tab/→] Focus Items  [r] Refresh",
         partition_unmounted_hints="[m] Mount  [o] Open  [c] Copy UUID",
         partition_mounted_hints="[u] Unmount  [o] Open  [P] Power-off  [c] Copy UUID",
-        place_hints="[Enter/o] Open  [s] Shell  [c] Copy Path  [d] Directory size",
-        network_share_hints="[m] Mount  [u] Unmount  [o] Open  [c] Copy Path",
-        service_hints="[Enter] Status & Logs  [c] Copy Unit Name  [U] Toggle user units",
+        place_hints="[Enter/o] Open  [s] Shell  [c] Copy Path  [d] Size",
+        network_hints="[n] Test  [c] Copy",
+        network_share_hints="[m] Mount  [u] Unmount  [o] Open  [s] Shell  [c] Copy  [n] Test",
+        service_hints="[Enter] Status & Logs  [c] Copy Unit  [U] User/Sys",
         bluetooth_hints="[Enter/o] Connect/Disconnect  [c] Copy MAC  [F10] Actions",
-        listening_port_hints="[c] Copy bind address and port",
+        listening_port_hints="[c] Copy bind:port  [n] Test",
         container_hints="[Enter/o] Logs  [c] Copy name  [F10] Actions",
+        environment_hints="[c] Copy Value",
     ),
     overview=OverviewStrings(
         host_card_title="System Identity",
@@ -542,6 +551,9 @@ EN = Strings(
         act_export_report="Export diagnostic report",
         act_set_power_profile="Set power profile",
         act_run_diagnostics="Run connectivity diagnostics",
+        theme_title="Theme Picker",
+        theme_hint="[Up/Down/j/k] Live preview  [Enter/Esc] Save & close",
+        act_theme="Theme picker (live preview)",
         confirm_remove_device="Remove Bluetooth device {target}?",
         confirm_container_action="{action} container {target}?",
         filter_hint="[Esc] Clear filter  [Enter] Lock filter",
@@ -568,6 +580,8 @@ EN = Strings(
         iso_mounted="✓ Mounted ISO: {target}",
         report_saved="✓ Report saved: {target}",
         report_failed="✗ Report export failed: {reason}",
+        theme_saved="✓ Theme saved: {preset}",
+        theme_save_failed="✗ Could not save theme: {reason}",
         working="… {action}",
         working_target="… {action}: {target}",
         missing_directory="Missing directory: {target}",
@@ -641,6 +655,7 @@ EN = Strings(
             ("Up / Down, j / k", "Move cursor in sidebar or active view"),
             ("g / G", "Jump to top / bottom of the active list"),
             ("/", "Filter the active list incrementally (Esc clears, Enter locks)"),
+            ("t", "Open the live-preview theme picker"),
             ("Tab, Right / l", "Focus main content panel"),
             ("Shift+Tab, Left / h", "Return focus to sidebar"),
             ("Enter / o", "Open, connect Bluetooth, or view logs (Services/Containers)"),
@@ -648,8 +663,8 @@ EN = Strings(
             ("m / u", "Mount / Unmount selected partition or network share"),
             ("P (Shift+P)", "Safely power off selected drive (udisksctl)"),
             ("c", "Copy primary identifier (UUID, IP, unit, MAC, path, value)"),
-            ("d", "Calculate directory size for the selected place"),
-            ("t", "Run on-demand network connectivity diagnostics (Network)"),
+            ("d", "Calculate directory size for the selected place (Places)"),
+            ("n", "Run on-demand network connectivity diagnostics (Network)"),
             ("U (Shift+u)", "Toggle system / user systemd units (Services)"),
             ("e", "Export a diagnostic report to ~/homebase-report.md"),
             (". (Dot)", "Toggle visibility of system mounts (/boot, tmpfs, loop)"),

@@ -1,6 +1,6 @@
 """Urwid color palettes for homebase (dark, solarized, light) with overrides."""
 
-PaletteEntry = tuple[str, str, str]
+PaletteEntry = tuple[str, str, str] | tuple[str, str, str, str | None, str, str]
 
 BAR_EMPTY_ATTR = "bar_normal"
 BAR_EMPTY_FOCUS_ATTR = "bar_normal_focus"
@@ -50,82 +50,82 @@ PALETTES: dict[str, list[PaletteEntry]] = {
         ("modal_warn", "yellow,bold", "black"),
     ],
     "solarized": [
-        ("body", "light gray", "default"),
-        ("sidebar", "light gray", "default"),
-        ("sidebar_title", "yellow,bold", "default"),
-        ("sidebar_item", "light gray", "default"),
-        ("sidebar_focus", "black,bold", "yellow"),
-        ("sidebar_active", "yellow,bold", "default"),
-        ("card_border", "dark blue", "default"),
-        ("card_title", "light blue,bold", "default"),
-        ("key", "dark cyan", "default"),
-        ("value", "white", "default"),
-        ("muted", "dark gray", "default"),
-        ("header", "yellow,bold", "default"),
-        ("row_normal", "light gray", "default"),
-        ("row_focus", "black,bold", "dark cyan"),
-        ("selected", "black,bold", "dark cyan"),
-        ("bar_normal", "white", "dark gray"),
-        ("bar_normal_focus", "light gray", "black"),
-        ("bar_complete", "black,bold", "dark green"),
-        ("bar_warn", "black,bold", "brown"),
-        ("bar_crit", "white,bold", "dark red"),
-        ("ok", "light green,bold", "default"),
-        ("warn", "yellow,bold", "default"),
-        ("error", "light red,bold", "default"),
-        ("footer", "white", "black"),
-        ("footer_key", "yellow,bold", "black"),
-        ("footer_ok", "light green,bold", "black"),
-        ("footer_error", "light red,bold", "black"),
-        ("modal_bg", "white", "black"),
-        ("modal_border", "light cyan", "black"),
-        ("modal_header", "light cyan,bold", "black"),
-        ("modal_item", "white", "black"),
-        ("modal_focus", "black,bold", "light cyan"),
-        ("modal_key", "yellow,bold", "black"),
-        ("modal_desc", "light gray", "black"),
-        ("modal_muted", "light gray", "black"),
-        ("modal_ok", "light green,bold", "black"),
-        ("modal_warn", "yellow,bold", "black"),
+        ("body", "light gray", "black", None, "#839496", "#002b36"),
+        ("sidebar", "light gray", "dark cyan", None, "#839496", "#073642"),
+        ("sidebar_title", "light gray,bold", "dark cyan", None, "#93a1a1", "#073642"),
+        ("sidebar_item", "light gray", "dark cyan", None, "#839496", "#073642"),
+        ("sidebar_focus", "white,bold", "dark blue", None, "#fdf6e3", "#268bd2"),
+        ("sidebar_active", "light cyan,bold", "dark cyan", None, "#2aa198", "#073642"),
+        ("card_border", "dark blue", "black", None, "#268bd2", "#002b36"),
+        ("card_title", "light cyan,bold", "black", None, "#2aa198", "#002b36"),
+        ("key", "dark cyan", "black", None, "#2aa198", "#002b36"),
+        ("value", "light gray", "black", None, "#839496", "#002b36"),
+        ("muted", "dark gray", "black", None, "#586e75", "#002b36"),
+        ("header", "light gray,bold", "black", None, "#93a1a1", "#002b36"),
+        ("row_normal", "light gray", "black", None, "#839496", "#002b36"),
+        ("row_focus", "white,bold", "dark blue", None, "#fdf6e3", "#268bd2"),
+        ("selected", "white,bold", "dark blue", None, "#fdf6e3", "#268bd2"),
+        ("bar_normal", "dark gray", "dark cyan", None, "#586e75", "#073642"),
+        ("bar_normal_focus", "white", "dark gray", None, "#fdf6e3", "#586e75"),
+        ("bar_complete", "black,bold", "dark green", None, "#002b36", "#859900"),
+        ("bar_warn", "black,bold", "brown", None, "#002b36", "#b58900"),
+        ("bar_crit", "white,bold", "dark red", None, "#fdf6e3", "#dc322f"),
+        ("ok", "light green,bold", "black", None, "#859900", "#002b36"),
+        ("warn", "yellow,bold", "black", None, "#b58900", "#002b36"),
+        ("error", "light red,bold", "black", None, "#dc322f", "#002b36"),
+        ("footer", "light gray", "dark cyan", None, "#839496", "#073642"),
+        ("footer_key", "light cyan,bold", "dark cyan", None, "#2aa198", "#073642"),
+        ("footer_ok", "light green,bold", "dark cyan", None, "#859900", "#073642"),
+        ("footer_error", "light red,bold", "dark cyan", None, "#dc322f", "#073642"),
+        ("modal_bg", "light gray", "black", None, "#839496", "#002b36"),
+        ("modal_border", "dark blue", "black", None, "#268bd2", "#002b36"),
+        ("modal_header", "light gray,bold", "black", None, "#93a1a1", "#002b36"),
+        ("modal_item", "light gray", "black", None, "#839496", "#002b36"),
+        ("modal_focus", "white,bold", "dark blue", None, "#fdf6e3", "#268bd2"),
+        ("modal_key", "light cyan,bold", "black", None, "#2aa198", "#002b36"),
+        ("modal_desc", "light gray", "black", None, "#839496", "#002b36"),
+        ("modal_muted", "dark gray", "black", None, "#586e75", "#002b36"),
+        ("modal_ok", "light green,bold", "black", None, "#859900", "#002b36"),
+        ("modal_warn", "yellow,bold", "black", None, "#b58900", "#002b36"),
     ],
     "light": [
-        ("body", "black", "default"),
-        ("sidebar", "black", "default"),
-        ("sidebar_title", "dark blue,bold", "default"),
-        ("sidebar_item", "black", "default"),
-        ("sidebar_focus", "white,bold", "dark blue"),
-        ("sidebar_active", "dark blue,bold", "default"),
-        ("card_border", "dark blue", "default"),
-        ("card_title", "dark blue,bold", "default"),
-        ("key", "dark blue", "default"),
-        ("value", "black", "default"),
-        ("muted", "dark gray", "default"),
-        ("header", "dark red,bold", "default"),
-        ("row_normal", "black", "default"),
-        ("row_focus", "white,bold", "dark blue"),
-        ("selected", "white,bold", "dark blue"),
-        ("bar_normal", "black", "light gray"),
-        ("bar_normal_focus", "white", "dark gray"),
-        ("bar_complete", "white,bold", "dark green"),
-        ("bar_warn", "black,bold", "yellow"),
-        ("bar_crit", "white,bold", "dark red"),
-        ("ok", "dark green,bold", "default"),
-        ("warn", "brown,bold", "default"),
-        ("error", "dark red,bold", "default"),
-        ("footer", "black", "light gray"),
-        ("footer_key", "dark blue,bold", "light gray"),
-        ("footer_ok", "dark green,bold", "light gray"),
-        ("footer_error", "dark red,bold", "light gray"),
-        ("modal_bg", "black", "light gray"),
-        ("modal_border", "dark blue", "light gray"),
-        ("modal_header", "dark blue,bold", "light gray"),
-        ("modal_item", "black", "light gray"),
-        ("modal_focus", "white,bold", "dark blue"),
-        ("modal_key", "dark red,bold", "light gray"),
-        ("modal_desc", "black", "light gray"),
-        ("modal_muted", "dark gray", "light gray"),
-        ("modal_ok", "dark green,bold", "light gray"),
-        ("modal_warn", "brown,bold", "light gray"),
+        ("body", "black", "light gray", None, "#1f2328", "#f6f8fa"),
+        ("sidebar", "black", "light gray", None, "#1f2328", "#f6f8fa"),
+        ("sidebar_title", "dark blue,bold", "light gray", None, "#0969da", "#f6f8fa"),
+        ("sidebar_item", "black", "light gray", None, "#1f2328", "#f6f8fa"),
+        ("sidebar_focus", "white,bold", "dark blue", None, "#ffffff", "#0969da"),
+        ("sidebar_active", "dark blue,bold", "light gray", None, "#0969da", "#f6f8fa"),
+        ("card_border", "dark blue", "light gray", None, "#0969da", "#f6f8fa"),
+        ("card_title", "dark blue,bold", "light gray", None, "#0969da", "#f6f8fa"),
+        ("key", "dark blue", "light gray", None, "#0969da", "#f6f8fa"),
+        ("value", "black", "light gray", None, "#1f2328", "#f6f8fa"),
+        ("muted", "dark gray", "light gray", None, "#57606a", "#f6f8fa"),
+        ("header", "dark blue,bold", "light gray", None, "#0969da", "#f6f8fa"),
+        ("row_normal", "black", "light gray", None, "#1f2328", "#f6f8fa"),
+        ("row_focus", "white,bold", "dark blue", None, "#ffffff", "#0969da"),
+        ("selected", "white,bold", "dark blue", None, "#ffffff", "#0969da"),
+        ("bar_normal", "dark gray", "white", None, "#57606a", "#ffffff"),
+        ("bar_normal_focus", "white", "dark gray", None, "#ffffff", "#57606a"),
+        ("bar_complete", "white,bold", "dark green", None, "#ffffff", "#1a7f37"),
+        ("bar_warn", "white,bold", "brown", None, "#ffffff", "#9a6700"),
+        ("bar_crit", "white,bold", "dark red", None, "#ffffff", "#cf222e"),
+        ("ok", "dark green,bold", "light gray", None, "#1a7f37", "#f6f8fa"),
+        ("warn", "brown,bold", "light gray", None, "#9a6700", "#f6f8fa"),
+        ("error", "dark red,bold", "light gray", None, "#cf222e", "#f6f8fa"),
+        ("footer", "black", "white", None, "#1f2328", "#ffffff"),
+        ("footer_key", "dark blue,bold", "white", None, "#0969da", "#ffffff"),
+        ("footer_ok", "dark green,bold", "white", None, "#1a7f37", "#ffffff"),
+        ("footer_error", "dark red,bold", "white", None, "#cf222e", "#ffffff"),
+        ("modal_bg", "black", "white", None, "#1f2328", "#ffffff"),
+        ("modal_border", "dark blue", "white", None, "#0969da", "#ffffff"),
+        ("modal_header", "dark blue,bold", "white", None, "#0969da", "#ffffff"),
+        ("modal_item", "black", "white", None, "#1f2328", "#ffffff"),
+        ("modal_focus", "white,bold", "dark blue", None, "#ffffff", "#0969da"),
+        ("modal_key", "dark blue,bold", "white", None, "#0969da", "#ffffff"),
+        ("modal_desc", "dark gray", "white", None, "#57606a", "#ffffff"),
+        ("modal_muted", "dark gray", "white", None, "#57606a", "#ffffff"),
+        ("modal_ok", "dark green,bold", "white", None, "#1a7f37", "#ffffff"),
+        ("modal_warn", "brown,bold", "white", None, "#9a6700", "#ffffff"),
     ],
     # Legacy alias kept for older configs that used the "monochrome" name.
     "monochrome": [
@@ -172,7 +172,24 @@ PALETTES: dict[str, list[PaletteEntry]] = {
 
 def _palette_attr_names() -> set[str]:
     """Return every display attribute name defined across all themes."""
-    return {attr for entries in PALETTES.values() for attr, _, _ in entries}
+    return {entry[0] for entries in PALETTES.values() for entry in entries}
+
+
+def _entry_parts(
+    entry: PaletteEntry,
+) -> tuple[str, str, str, str | None, str, str]:
+    """Return the six palette fields, filling omitted high-color values."""
+    attr, fg, bg = entry[0], entry[1], entry[2]
+    mono = entry[3] if len(entry) > 3 else None
+    fg_high = entry[4] if len(entry) > 4 else fg
+    bg_high = entry[5] if len(entry) > 5 else bg
+    return attr, fg, bg, mono, fg_high, bg_high
+
+
+def _is_high_color(value: str) -> bool:
+    """Return True for urwid high-color specifications such as #rrggbb or h255."""
+    name = value.split(",", 1)[0].strip().lower()
+    return name.startswith(("#", "g", "h"))
 
 
 def _apply_theme_overrides(
@@ -206,28 +223,49 @@ def _apply_theme_overrides(
     }
     selected_attrs = ("sidebar_focus", "row_focus", "selected", "modal_focus")
 
-    by_attr = {attr: (fg, bg) for attr, fg, bg in palette}
+    by_attr = {entry[0]: _entry_parts(entry) for entry in palette}
 
     for override_name, attr_names in attr_map.items():
         color = overrides.get(override_name)
         if not color:
             continue
+        high_color = _is_high_color(color)
         for attr in attr_names:
-            base_fg, base_bg = by_attr.get(attr, (color, "default"))
-            by_attr[attr] = (with_weights(base_fg, color), base_bg)
+            _, fg, bg, mono, fg_high, bg_high = by_attr.get(
+                attr, (attr, "default", "default", None, "default", "default")
+            )
+            if high_color:
+                fg_high = with_weights(fg, color)
+            else:
+                fg = with_weights(fg, color)
+                fg_high = fg
+            by_attr[attr] = (attr, fg, bg, mono, fg_high, bg_high)
 
     selected_fg = overrides.get("selected_fg")
     selected_bg = overrides.get("selected_bg")
     if selected_fg or selected_bg:
         for attr in selected_attrs:
-            base_fg, base_bg = by_attr.get(attr, ("white", "black"))
+            _, fg, bg, mono, fg_high, bg_high = by_attr.get(
+                attr, (attr, "white", "black", None, "white", "black")
+            )
             if selected_fg:
-                base_fg = with_weights(base_fg, selected_fg)
+                if _is_high_color(selected_fg):
+                    fg_high = with_weights(fg, selected_fg)
+                else:
+                    fg = with_weights(fg, selected_fg)
+                    fg_high = fg
             if selected_bg:
-                base_bg = selected_bg
-            by_attr[attr] = (base_fg, base_bg)
+                if _is_high_color(selected_bg):
+                    bg_high = selected_bg
+                else:
+                    bg = selected_bg
+                    bg_high = selected_bg
+            by_attr[attr] = (attr, fg, bg, mono, fg_high, bg_high)
 
-    return [(attr, fg, bg) for attr, (fg, bg) in by_attr.items()]
+    return [
+        (attr, fg, bg, mono, fg_high, bg_high)
+        for attr, (_, fg, bg, mono, fg_high, bg_high) in by_attr.items()
+    ]
 
 
 def build_focus_map(focus_attr: str = "selected") -> dict[str | None, str]:

@@ -157,6 +157,11 @@ class BaseView(urwid.WidgetWrap):
     def filter_query(self) -> str:
         return self._filter_query
 
+    @property
+    def filter_bar_active(self) -> bool:
+        """Whether the incremental filter bar currently owns focus."""
+        return self._body.focus_position == 0
+
     def get_focused_row(self) -> SelectableRow | None:
         """Return currently focused SelectableRow (including inside Cards), or None."""
         cur, _ = self._walker.get_focus()

@@ -79,7 +79,7 @@ class ModalDialog(urwid.WidgetWrap):
             title_align="left",
             title_attr="modal_header",
         )
-        super().__init__(urwid.AttrMap(box, "modal_border"))
+        super().__init__(urwid.AttrMap(urwid.AttrMap(box, "modal_border"), "body"))
 
     def keypress(self, size: tuple[int, int], key: str) -> str | None:
         if key == "window resize":
@@ -115,6 +115,7 @@ def build_action_menu_modal(
     on_export: Callable[[], None],
     on_quit: Callable[[], None],
     on_close: Callable[[], None],
+    on_theme: Callable[[], None] | None = None,
 ) -> ModalDialog:
     """Build the context-sensitive Action Menu modal (F10 / Space / :)."""
     items: list[urwid.Widget] = []
@@ -145,6 +146,8 @@ def build_action_menu_modal(
     items.append(urwid.Divider("─"))
     items.append(_ModalActionItem(strings.modals.act_toggle_hidden, ".", on_toggle_hidden))
     items.append(_ModalActionItem(strings.modals.act_refresh, "r", on_refresh))
+    if on_theme is not None:
+        items.append(_ModalActionItem(strings.modals.act_theme, "t", on_theme))
     items.append(_ModalActionItem(strings.modals.act_export_report, "e", on_export))
     items.append(_ModalActionItem(strings.modals.help_title, "?", on_open_help))
     items.append(_ModalActionItem(strings.modals.act_quit, "q", on_quit))
@@ -167,6 +170,55 @@ def build_action_menu_modal(
         close_keys=("esc", "f10", " ", ":"),
         on_activate=_activate,
         on_category=on_select_category,
+    )
+
+
+def build_theme_picker_modal(
+    strings: Strings,
+    presets: tuple[str, ...] | list[str],
+    current: str,
+    *,
+    on_preview: Callable[[str], None],
+    on_commit: Callable[[str], None],
+) -> ModalDialog:
+    """Build the live-preview theme picker modal from ``presets``."""
+    items: list[urwid.Widget] = [
+        SelectableRow(
+            urwid.Text(f" {preset.capitalize()}"),
+            payload=preset,
+            normal_attr="modal_item",
+            focus_attr="modal_focus",
+        )
+        for preset in presets
+    ]
+    walker = urwid.SimpleFocusListWalker(items)
+
+    for index, item in enumerate(items):
+        if getattr(item, "payload", None) == current:
+            walker.set_focus(index)
+            break
+
+    def focused_preset() -> str:
+        focused, _ = walker.get_focus()
+        preset = getattr(focused, "payload", None)
+        return preset if isinstance(preset, str) else current
+
+    def preview() -> None:
+        on_preview(focused_preset())
+
+    def commit() -> None:
+        on_commit(focused_preset())
+
+    urwid.connect_signal(walker, "modified", preview)
+    listbox = VimListBox(walker)
+    return ModalDialog(
+        strings.modals.theme_title,
+        listbox,
+        strings.modals.theme_hint,
+        width=52,
+        desired_rows=len(items) + 6,
+        on_close=commit,
+        close_keys=("esc", "enter", "q"),
     )
 
 

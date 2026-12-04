@@ -330,9 +330,15 @@ class NetworkView(BaseView):
             return payload
         return None
 
+    def get_focused_hint_kind(self) -> str:
+        row = self.get_focused_row()
+        if row is not None and row.hint_kind == "none":
+            return "network"
+        return row.hint_kind if row is not None else "none"
+
     def handle_key(self, key: str) -> bool:
         key = normalize_shortcut(key)
-        if key == "t":
+        if key == "n":
             self._run_diagnostics()
             return True
         row = self.get_focused_row()
@@ -351,7 +357,7 @@ class NetworkView(BaseView):
         row = self.get_focused_row()
         s = self._strings
         actions_list: list[tuple[str, str, Callable[[], None]]] = [
-            (s.modals.act_run_diagnostics, "t", self._run_diagnostics),
+            (s.modals.act_run_diagnostics, "n", self._run_diagnostics),
         ]
         if row is None:
             return actions_list

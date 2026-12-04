@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import tomllib
 
@@ -709,6 +710,7 @@ show_footer_hints = true
 
 [theme]
 # dark | solarized | light
+# Switch live inside the TUI with: t
 preset = "dark"
 # Optional color overrides (urwid color names, e.g. "light cyan", "dark red")
 # border = "dark cyan"
@@ -756,7 +758,7 @@ show_listening_ports = true
 hide_localhost_ports = false
 # On-demand connectivity diagnostics may query a public IP service
 check_public_ip = false
-# Domain resolved by the on-demand connectivity diagnostics (t)
+# Domain resolved by the on-demand connectivity diagnostics (n)
 connectivity_domain = "example.com"
 
 [devices]
@@ -803,3 +805,86 @@ def write_default_config(path: Path, force: bool = False) -> bool:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render_default_config(), encoding="utf-8")
     return True
+
+
+_SECTION_HEADER_RE = re.compile(r"^\[\s*([^\]]+?)\s*\]")
+_PRESET_LINE_RE = re.compile(
+    r'^(?P<indent>\s*)preset\s*=\s*(?P<quote>["\']).*?(?P=quote)'
+    r"(?P<rest>\s*(?:#.*)?)(?P<newline>\r?\n)?$"
+)
+
+
+def _default_config_with_preset(preset: str) -> str:
+    """Return the fully commented default config with ``preset`` selected."""
+    return re.sub(
+        r'(?m)^(\s*preset\s*=\s*)"[^"]*"',
+        lambda match: f'{match.group(1)}"{preset}"',
+        render_default_config(),
+        count=1,
+    )
+
+
+def _update_theme_preset_text(text: str, preset: str) -> str:
+    """Update only the ``preset`` value in the ``[theme]`` table."""
+    lines = text.splitlines(keepends=True)
+    section: str | None = None
+    theme_header: int | None = None
+
+    for index, line in enumerate(lines):
+        header_match = _SECTION_HEADER_RE.match(line.strip())
+        if header_match is not None:
+            section = header_match.group(1).strip()
+            if section == "theme":
+                theme_header = index
+            continue
+        if section != "theme":
+            continue
+        preset_match = _PRESET_LINE_RE.match(line)
+        if preset_match is not None:
+            lines[index] = (
+                f'{preset_match.group("indent")}preset = "{preset}"'
+                f'{preset_match.group("rest")}{preset_match.group("newline") or ""}'
+            )
+            return "".join(lines)
+
+    if theme_header is not None:
+        if not lines[theme_header].endswith(("\n", "\r")):
+            lines[theme_header] += "\n"
+        lines.insert(theme_header + 1, f'preset = "{preset}"\n')
+        return "".join(lines)
+
+    updated = text
+    if updated and not updated.endswith("\n"):
+        updated += "\n"
+    if updated and not updated.endswith("\n\n"):
+        updated += "\n"
+    return f'{updated}[theme]\npreset = "{preset}"\n'
+
+
+def save_theme_preset(
+    config_path: str | Path,
+    preset: str,
+) -> tuple[bool, str]:
+    """Persist a theme preset in ``config.toml`` without losing user settings.
+
+    Existing comments and unrelated keys are preserved. When the file does not
+    exist yet, the commented default template is written with ``preset``
+    selected. Returns ``(success, message)`` so the TUI can show a short footer
+    warning instead of crashing on permission or IO errors.
+    """
+    normalized = str(preset).strip().lower()
+    if normalized not in VALID_THEMES:
+        return False, f"unknown theme preset: {preset!r}"
+
+    path = Path(config_path).expanduser()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            updated = _update_theme_preset_text(text, normalized)
+        else:
+            updated = _default_config_with_preset(normalized)
+        path.write_text(updated, encoding="utf-8")
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return False, f"cannot write {path}: {exc}"
+    return True, str(path)

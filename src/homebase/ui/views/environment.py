@@ -144,6 +144,12 @@ class EnvironmentView(BaseView):
         ]
         self._replace_items(cards)
 
+    def get_focused_hint_kind(self) -> str:
+        row = self.get_focused_row()
+        if row is not None:
+            return "environment"
+        return "none"
+
     def handle_key(self, key: str) -> bool:
         key = normalize_shortcut(key)
         if key != "c":

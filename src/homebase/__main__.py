@@ -303,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
         config=config,
         initial_category=initial_category,
         warning=warning,
+        config_path=config_path,
     )
 
 

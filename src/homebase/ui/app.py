@@ -1,6 +1,7 @@
 """Main urwid application controller, focus management, timers, and screen suspension."""
 
 from collections.abc import Callable
+from dataclasses import replace
 import os
 from pathlib import Path
 import sys
@@ -9,7 +10,13 @@ from typing import Any
 
 import urwid
 
-from homebase.config import AppConfig, view_id_for_name
+from homebase.config import (
+    AppConfig,
+    VALID_THEMES,
+    resolve_config_path,
+    save_theme_preset,
+    view_id_for_name,
+)
 from homebase.core import actions, export, services, storage
 from homebase.models import ActionResult, BlockDevice
 from homebase.strings import get_strings
@@ -20,6 +27,7 @@ from homebase.ui.modals import (
     build_confirm_modal,
     build_help_modal,
     build_text_modal,
+    build_theme_picker_modal,
     build_unit_status_modal,
     wrap_modal_overlay,
 )
@@ -48,6 +56,17 @@ def _reset_keyboard_protocol() -> None:
     """Pop any lingering Kitty/CSI-u keyboard protocol mode before input handling."""
     sys.stdout.write("\x1b[<u")
     sys.stdout.flush()
+
+
+def _create_screen() -> urwid.display.raw.Screen:
+    """Create a screen with enough colors to render the high-color palettes."""
+    screen = urwid.display.raw.Screen()
+    truecolor = screen.colors == 2**24 or os.environ.get("COLORTERM", "").lower() in {
+        "truecolor",
+        "24bit",
+    }
+    screen.set_terminal_properties(colors=2**24 if truecolor else 256)
+    return screen
 
 
 class _ResponsiveColumns(urwid.Columns):
@@ -85,10 +104,16 @@ class HomebaseApp(ViewCallbacks):
         *,
         initial_category: int | None = None,
         warning: str | None = None,
+        config_path: str | Path | None = None,
     ) -> None:
         self.config = config
         self.warning = warning
         self.strings = get_strings("en")
+        self._config_path = (
+            Path(config_path).expanduser()
+            if config_path is not None
+            else resolve_config_path()
+        )
         self.show_system_mounts = False
         self.sidebar_width = max(8, config.ui.sidebar_width)
         self.loop: urwid.MainLoop | None = None
@@ -126,8 +151,9 @@ class HomebaseApp(ViewCallbacks):
             body=urwid.AttrMap(self._columns, "body"),
             footer=self.footer,
         )
+        self._frame_body = urwid.AttrMap(self._frame, "body")
         self._active_modal: ModalDialog | None = None
-        self._root_holder = urwid.WidgetPlaceholder(self._frame)
+        self._root_holder = urwid.WidgetPlaceholder(self._frame_body)
         self.root_widget: urwid.Widget = self._root_holder
 
         self._activate_category(self._active_category, refresh=True, force_static=True)
@@ -210,11 +236,13 @@ class HomebaseApp(ViewCallbacks):
             "partition_unmounted": f.partition_unmounted_hints,
             "partition_mounted": f.partition_mounted_hints,
             "place": f.place_hints,
+            "network": f.network_hints,
             "network_share": f.network_share_hints,
             "service": f.service_hints,
             "bluetooth": f.bluetooth_hints,
             "listening_port": f.listening_port_hints,
             "container": f.container_hints,
+            "environment": f.environment_hints,
         }
         allow_unmount = True
         row = self.active_view.get_focused_row()
@@ -447,11 +475,14 @@ class HomebaseApp(ViewCallbacks):
 
     def _show_modal(self, dialog: ModalDialog) -> None:
         self._active_modal = dialog
-        self._root_holder.original_widget = wrap_modal_overlay(dialog, self._frame)
+        self._root_holder.original_widget = urwid.AttrMap(
+            wrap_modal_overlay(dialog, self._frame),
+            "body",
+        )
 
     def close_modal(self) -> None:
         self._active_modal = None
-        self._root_holder.original_widget = self._frame
+        self._root_holder.original_widget = self._frame_body
         self._update_footer_hints()
 
     def open_action_menu(self) -> None:
@@ -464,11 +495,54 @@ class HomebaseApp(ViewCallbacks):
             on_toggle_hidden=self._toggle_system_mounts,
             on_refresh=self._manual_refresh,
             on_open_help=self.open_help_modal,
+            on_theme=self.open_theme_modal,
             on_export=self._export_report,
             on_quit=self._quit_app,
             on_close=self.close_modal,
         )
         self._show_modal(dialog)
+
+    def open_theme_modal(self) -> None:
+        dialog = build_theme_picker_modal(
+            self.strings,
+            VALID_THEMES,
+            self.config.theme.preset,
+            on_preview=self._preview_theme,
+            on_commit=self._commit_theme,
+        )
+        self._show_modal(dialog)
+
+    def _set_active_theme(self, preset: str) -> None:
+        if preset not in VALID_THEMES:
+            return
+        self.config = replace(
+            self.config,
+            theme=replace(self.config.theme, preset=preset),
+        )
+        if self.loop is not None:
+            palette = get_palette(
+                preset,
+                overrides=theme_overrides(self.config.theme),
+            )
+            self.loop.screen.register_palette(palette)
+
+    def _preview_theme(self, preset: str) -> None:
+        self._set_active_theme(preset)
+        if self.loop is not None:
+            self.loop.draw_screen()
+
+    def _commit_theme(self, preset: str) -> None:
+        self._set_active_theme(preset)
+        self.close_modal()
+        ok, message = save_theme_preset(self._config_path, preset)
+        if ok:
+            self.show_status(self.strings.status.theme_saved.format(preset=preset))
+        else:
+            self.show_status(
+                self.strings.status.theme_save_failed.format(reason=message),
+                is_error=True,
+            )
+        self.redraw()
 
     def open_help_modal(self) -> None:
         diag = actions.get_tool_diagnostics(self.config)
@@ -572,6 +646,15 @@ class HomebaseApp(ViewCallbacks):
             self.active_view.activate_filter()
             return True
 
+        if key == "t":
+            if (
+                self._columns.focus_position == 1
+                and self.active_view.filter_bar_active
+            ):
+                return None
+            self.open_theme_modal()
+            return True
+
         if key == "e":
             self._export_report()
             return True
@@ -635,6 +718,7 @@ class HomebaseApp(ViewCallbacks):
         self.loop = urwid.MainLoop(
             self.root_widget,
             palette=palette,
+            screen=_create_screen(),
             unhandled_input=self.handle_unhandled_input,
         )
         cols, _ = self.loop.screen.get_cols_rows()
@@ -661,7 +745,13 @@ def run_app(
     *,
     initial_category: int | None = None,
     warning: str | None = None,
+    config_path: str | Path | None = None,
 ) -> int:
     """Create and run the homebase urwid TUI application."""
-    app = HomebaseApp(config, initial_category=initial_category, warning=warning)
+    app = HomebaseApp(
+        config,
+        initial_category=initial_category,
+        warning=warning,
+        config_path=config_path,
+    )
     return app.run()
