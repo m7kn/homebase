@@ -21,6 +21,7 @@ from homebase.core import (
     compute,
     devices,
     environment,
+    export,
     network,
     places,
     runner,
@@ -36,7 +37,7 @@ def _detect_version() -> str:
     try:
         return package_version("homebase")
     except PackageNotFoundError:
-        return "0.2.0"
+        return "0.3.0"
 
 
 __version__ = _detect_version()
@@ -108,16 +109,20 @@ def _run_check_core(config: AppConfig) -> int:
             f"temp={gpu.temp_celsius}"
         )
 
-    dev_info = devices.get_devices_data(force_static=True)
+    dev_info = devices.get_devices_data(force_static=True, config=config.devices)
     print(
         f"[DevicesInfo] batteries={len(dev_info.batteries)} "
-        f"pci={len(dev_info.pci_devices)} usb={len(dev_info.usb_devices)}"
+        f"pci={len(dev_info.pci_devices)} usb={len(dev_info.usb_devices)} "
+        f"bluetooth_controllers={len(dev_info.bluetooth_controllers)} "
+        f"bluetooth_devices={len(dev_info.bluetooth_devices)} "
+        f"audio={'yes' if dev_info.audio_output else 'no'}"
     )
 
     net = network.get_network_data(config.network)
     print(
         f"[NetworkData] interfaces={len(net.interfaces)} "
-        f"gateway={net.default_gateway} dns={list(net.dns_servers)} shares={len(net.shares)}"
+        f"gateway={net.default_gateway} dns={list(net.dns_servers)} shares={len(net.shares)} "
+        f"listening_ports={len(net.listening_ports)} vpn={net.vpn.backend if net.vpn else 'none'}"
     )
     for iface in net.interfaces:
         print(
@@ -129,7 +134,8 @@ def _run_check_core(config: AppConfig) -> int:
     print(
         f"[ServicesInfo] systemd={svc.system_state} "
         f"failed_units={len(svc.failed_units)} "
-        f"running_services={len(svc.running_services)}"
+        f"running_services={len(svc.running_services)} "
+        f"containers={len(svc.containers)} runtime={svc.container_runtime or 'none'}"
     )
 
     env = environment.get_environment_data(config.environment)
@@ -245,6 +251,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run all core data collectors and print summary",
     )
+    parser.add_argument(
+        "--export",
+        choices=export.VALID_FORMATS,
+        default=None,
+        help="Print a full diagnostic report in the requested format and exit",
+    )
     return parser
 
 
@@ -274,6 +286,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if warning:
         print(f"warning: {warning}", file=sys.stderr)
+
+    if args.export:
+        sys.stdout.write(export.export_report(config, args.export))
+        return 0
 
     if args.check_core:
         return _run_check_core(config)

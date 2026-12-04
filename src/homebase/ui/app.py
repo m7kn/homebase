@@ -1,13 +1,16 @@
 """Main urwid application controller, focus management, timers, and screen suspension."""
 
 from collections.abc import Callable
+import os
+from pathlib import Path
 import sys
+import threading
 from typing import Any
 
 import urwid
 
 from homebase.config import AppConfig, view_id_for_name
-from homebase.core import actions, services, storage
+from homebase.core import actions, export, services, storage
 from homebase.models import ActionResult, BlockDevice
 from homebase.strings import get_strings
 from homebase.ui.footer import Footer
@@ -16,6 +19,7 @@ from homebase.ui.modals import (
     build_action_menu_modal,
     build_confirm_modal,
     build_help_modal,
+    build_text_modal,
     build_unit_status_modal,
     wrap_modal_overlay,
 )
@@ -168,6 +172,9 @@ class HomebaseApp(ViewCallbacks):
         refresh: bool = True,
         force_static: bool = False,
     ) -> None:
+        old_view = self.views.get(self._active_category)
+        if old_view is not None:
+            old_view.deactivate_filter(clear=True)
         self._active_category = max(1, min(8, category_id))
         view = self.views[self._active_category]
         self._content_holder.original_widget = view
@@ -205,6 +212,9 @@ class HomebaseApp(ViewCallbacks):
             "place": f.place_hints,
             "network_share": f.network_share_hints,
             "service": f.service_hints,
+            "bluetooth": f.bluetooth_hints,
+            "listening_port": f.listening_port_hints,
+            "container": f.container_hints,
         }
         allow_unmount = True
         row = self.active_view.get_focused_row()
@@ -256,6 +266,67 @@ class HomebaseApp(ViewCallbacks):
 
     def show_status(self, message: str, *, is_error: bool = False) -> None:
         self.footer.show_status(message, is_error=is_error, loop=self.loop)
+
+    def redraw(self) -> None:
+        if self.loop is not None:
+            self.loop.draw_screen()
+
+    def run_background(
+        self,
+        work: Callable[[], Any],
+        on_complete: Callable[[Any], None],
+        *,
+        message: str,
+    ) -> None:
+        """Run blocking work in a worker thread and resume on the UI thread."""
+        self.show_status(message)
+        if self.loop is None:
+            on_complete(work())
+            return
+
+        holder: dict[str, Any] = {}
+        write_fd_holder: list[int | None] = [None]
+
+        def worker() -> None:
+            try:
+                holder["result"] = work()
+            except Exception as exc:  # defensive: background work must not crash the UI
+                holder["error"] = exc
+            finally:
+                write_fd = write_fd_holder[0]
+                if write_fd is not None:
+                    try:
+                        os.write(write_fd, b"x")
+                    except OSError:
+                        pass
+
+        def watcher(_data: bytes) -> bool:
+            write_fd = write_fd_holder[0]
+            if write_fd is not None:
+                try:
+                    os.close(write_fd)
+                except OSError:
+                    pass
+                write_fd_holder[0] = None
+            if "error" in holder:
+                self.show_status(
+                    self.strings.status.action_failed.format(
+                        action=self.strings.modals.act_refresh,
+                        reason=str(holder["error"]),
+                    ),
+                    is_error=True,
+                )
+            else:
+                on_complete(holder.get("result"))
+            self.redraw()
+            return False
+
+        write_fd_holder[0] = self.loop.watch_pipe(watcher)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def open_text_modal(self, title: str, text: str) -> None:
+        dialog = build_text_modal(self.strings, title, text, on_close=self.close_modal)
+        self._show_modal(dialog)
 
     def copy_text(self, value: str) -> None:
         res = actions.copy_to_clipboard(value)
@@ -393,6 +464,7 @@ class HomebaseApp(ViewCallbacks):
             on_toggle_hidden=self._toggle_system_mounts,
             on_refresh=self._manual_refresh,
             on_open_help=self.open_help_modal,
+            on_export=self._export_report,
             on_quit=self._quit_app,
             on_close=self.close_modal,
         )
@@ -408,8 +480,8 @@ class HomebaseApp(ViewCallbacks):
         )
         self._show_modal(dialog)
 
-    def open_unit_modal(self, unit_name: str) -> None:
-        status_text = services.get_unit_status(unit_name)
+    def open_unit_modal(self, unit_name: str, scope: str = "system") -> None:
+        status_text = services.get_unit_status(unit_name, scope)
         dialog = build_unit_status_modal(
             self.strings,
             unit_name,
@@ -425,6 +497,28 @@ class HomebaseApp(ViewCallbacks):
 
     def _quit_app(self) -> None:
         raise urwid.ExitMainLoop()
+
+    def _export_report(self) -> None:
+        target = Path.home() / "homebase-report.md"
+        self.show_status(self.strings.modals.act_export_report)
+        self.redraw()
+        try:
+            report = export.render_report_markdown(export.collect_report(self.config))
+            target.write_text(report, encoding="utf-8")
+        except OSError as exc:
+            self.show_status(
+                self.strings.status.report_failed.format(reason=str(exc)),
+                is_error=True,
+            )
+            return
+        except Exception as exc:  # defensive: export must not crash the TUI
+            self.show_status(
+                self.strings.status.report_failed.format(reason=str(exc)),
+                is_error=True,
+            )
+            return
+        self.show_status(self.strings.status.report_saved.format(target=target))
+        self.redraw()
 
     def _manual_refresh(self) -> None:
         self.refresh_active(force_static=True)
@@ -472,12 +566,30 @@ class HomebaseApp(ViewCallbacks):
             self.open_help_modal()
             return True
 
+        if key == "/":
+            if self._columns.focus_position == 0:
+                self.focus_content()
+            self.active_view.activate_filter()
+            return True
+
+        if key == "e":
+            self._export_report()
+            return True
+
         if key in ("1", "2", "3", "4", "5", "6", "7", "8"):
             self.sidebar.select_category(int(key), notify=True)
             return True
 
         if key in ("tab", "right", "l") and self._columns.focus_position == 0:
             self.focus_content()
+            return True
+
+        if (
+            key == "esc"
+            and self._columns.focus_position == 1
+            and self.active_view.filter_query
+        ):
+            self.active_view.deactivate_filter(clear=True)
             return True
 
         if key in ("shift tab", "left", "h", "esc") and self._columns.focus_position == 1:

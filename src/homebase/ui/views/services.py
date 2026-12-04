@@ -6,7 +6,7 @@ import urwid
 
 from homebase.config import AppConfig
 from homebase.core import services
-from homebase.models import ServicesInfo, SystemdUnit
+from homebase.models import ContainerInfo, ServicesInfo, SystemdUnit
 from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
 from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, normalize_shortcut
@@ -23,9 +23,10 @@ class ServicesView(BaseView):
     ) -> None:
         super().__init__(strings, callbacks, config)
         self._data: ServicesInfo | None = None
+        self._scope = "system"
 
     def refresh(self, *, force_static: bool = False, show_system_mounts: bool = False) -> None:
-        self._data = services.get_services_data(self._config.services)
+        self._data = services.get_services_data(self._config.services, scope=self._scope)
         self._rebuild()
 
     def _build_systemd_card(self, data: ServicesInfo) -> Card:
@@ -42,7 +43,11 @@ class ServicesView(BaseView):
 
         running_count = len(data.running_services)
         failed_count = len(data.failed_units)
+        scope_label = (
+            s.services.user_units_label if data.scope == "user" else s.services.system_units_label
+        )
         widgets: list[urwid.Widget] = [
+            KeyValueRow(s.services.scope_label, scope_label),
             KeyValueRow(s.common.systemd_state_label, state, value_attr=attr),
             KeyValueRow(
                 s.services.running_label,
@@ -117,6 +122,82 @@ class ServicesView(BaseView):
         widgets = self._build_unit_table(data.running_services, status_attr="ok")
         return Card(s.services.running_services_title, widgets)
 
+    def _build_containers_card(self, data: ServicesInfo) -> Card:
+        s = self._strings
+        title = s.services.containers_card_title
+        if data.container_runtime:
+            title = f"{title} ({data.container_runtime})"
+        widgets: list[urwid.Widget] = []
+        if data.container_runtime is None:
+            widgets.append(urwid.Text(("muted", s.services.no_container_runtime)))
+            return Card(title, widgets)
+        if not data.containers:
+            widgets.append(urwid.Text(("muted", s.services.no_containers)))
+            return Card(title, widgets)
+
+        widgets.append(
+            urwid.Columns(
+                [
+                    ("weight", 2, urwid.Text(("header", s.services.col_container_name), wrap="clip")),
+                    ("weight", 3, urwid.Text(("header", s.services.col_container_image), wrap="clip")),
+                    ("fixed", 12, urwid.Text(("header", s.services.col_container_state), wrap="clip")),
+                    ("weight", 2, urwid.Text(("header", s.services.col_container_ports), wrap="clip")),
+                ],
+                dividechars=1,
+            )
+        )
+        for container in data.containers:
+            state_attr = "ok" if container.state.lower() == "running" else "muted"
+            row = urwid.Columns(
+                [
+                    ("weight", 2, urwid.Text(container.name, wrap="clip")),
+                    ("weight", 3, urwid.Text(("muted", container.image), wrap="clip")),
+                    ("fixed", 12, urwid.Text((state_attr, container.state), wrap="clip")),
+                    ("weight", 2, urwid.Text(("muted", container.ports or "—"), wrap="clip")),
+                ],
+                dividechars=1,
+            )
+            widgets.append(
+                SelectableRow(row, payload=container, hint_kind="container")
+            )
+        return Card(title, widgets)
+
+    def _open_container_logs(self, container: ContainerInfo) -> None:
+        s = self._strings
+        logs = services.get_container_logs(container.name)
+        self._callbacks.open_text_modal(
+            s.services.container_logs_title.format(name=container.name),
+            logs,
+        )
+
+    def _container_action(self, container: ContainerInfo, action: str) -> None:
+        s = self._strings
+        label = {
+            "start": s.modals.act_start_container,
+            "stop": s.modals.act_stop_container,
+            "restart": s.modals.act_restart_container,
+        }.get(action, action)
+        self._callbacks.show_status(
+            s.status.working_target.format(action=label, target=container.name)
+        )
+        self._callbacks.redraw()
+        res = services.container_action(container.name, action)
+        if res.success:
+            self._callbacks.show_status(
+                s.status.container_action_success.format(action=label, target=container.name)
+            )
+        else:
+            self._callbacks.show_status(
+                s.status.action_failed.format(action=label, reason=res.message),
+                is_error=True,
+            )
+        self._callbacks.refresh_active(force_static=False)
+        self._callbacks.redraw()
+
+    def _toggle_scope(self) -> None:
+        self._scope = "user" if self._scope == "system" else "system"
+        self._callbacks.refresh_active(force_static=False)
+
     def _rebuild(self) -> None:
         if self._data is None:
             self._replace_items([])
@@ -127,15 +208,29 @@ class ServicesView(BaseView):
         ]
         if self._config.services.show_running:
             cards.append(self._build_running_services_card(self._data))
+        cards.append(self._build_containers_card(self._data))
         self._replace_items(cards)
 
     def handle_key(self, key: str) -> bool:
         key = normalize_shortcut(key)
+        if key == "u":
+            self._toggle_scope()
+            return True
         row = self.get_focused_row()
-        if row is None or not isinstance(row.payload, SystemdUnit):
+        if row is None:
+            return False
+        if isinstance(row.payload, ContainerInfo):
+            if key in ("enter", "o"):
+                self._open_container_logs(row.payload)
+                return True
+            if key == "c":
+                self._callbacks.copy_text(row.payload.name)
+                return True
+            return False
+        if not isinstance(row.payload, SystemdUnit):
             return False
         if key in ("enter", "o"):
-            self._callbacks.open_unit_modal(row.payload.name)
+            self._callbacks.open_unit_modal(row.payload.name, self._scope)
             return True
         if key == "c":
             self._callbacks.copy_text(row.payload.name)
@@ -144,15 +239,46 @@ class ServicesView(BaseView):
 
     def get_context_actions(self) -> list[tuple[str, str, Callable[[], None]]]:
         row = self.get_focused_row()
-        if row is None or not isinstance(row.payload, SystemdUnit):
+        if row is None:
+            return []
+        s = self._strings
+        if isinstance(row.payload, ContainerInfo):
+            container = row.payload
+            return [
+                (
+                    s.services.container_logs_title.format(name=container.name),
+                    "Enter",
+                    lambda c=container: self._open_container_logs(c),
+                ),
+                (
+                    s.modals.act_start_container,
+                    "",
+                    lambda c=container: self._container_action(c, "start"),
+                ),
+                (
+                    s.modals.act_stop_container,
+                    "",
+                    lambda c=container: self._container_action(c, "stop"),
+                ),
+                (
+                    s.modals.act_restart_container,
+                    "",
+                    lambda c=container: self._container_action(c, "restart"),
+                ),
+                (
+                    s.modals.act_copy_value,
+                    "c",
+                    lambda c=container: self._callbacks.copy_text(c.name),
+                ),
+            ]
+        if not isinstance(row.payload, SystemdUnit):
             return []
         unit = row.payload
-        s = self._strings
         return [
             (
                 s.modals.unit_status_title.format(unit=unit.name),
                 "Enter",
-                lambda: self._callbacks.open_unit_modal(unit.name),
+                lambda: self._callbacks.open_unit_modal(unit.name, self._scope),
             ),
             (s.common.act_copy_unit, "c", lambda: self._callbacks.copy_text(unit.name)),
         ]

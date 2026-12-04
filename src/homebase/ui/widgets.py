@@ -20,6 +20,92 @@ def normalize_shortcut(key: str) -> str:
     return key
 
 
+def _flatten_markup(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (list, tuple)):
+        parts: list[str] = []
+        for item in value:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                parts.append(str(item[1]))
+        return "".join(parts)
+    return ""
+
+
+def widget_search_text(widget: urwid.Widget | None) -> str:
+    """Collect plain text from a widget tree for incremental filtering."""
+    if widget is None:
+        return ""
+    parts: list[str] = []
+    seen: set[int] = set()
+
+    def walk(node: Any) -> None:
+        if node is None:
+            return
+        identity = id(node)
+        if identity in seen:
+            return
+        seen.add(identity)
+        text = getattr(node, "text", None)
+        if text is not None:
+            parts.append(_flatten_markup(text))
+        if isinstance(node, urwid.Text):
+            return
+        for attr in ("original_widget", "_w"):
+            child = getattr(node, attr, None)
+            if child is not None and child is not node:
+                walk(child)
+        if isinstance(node, urwid.Columns):
+            for child, _ in node.contents:
+                walk(child)
+        pile = getattr(node, "pile", None)
+        if isinstance(pile, urwid.Pile):
+            for child, _ in pile.contents:
+                walk(child)
+
+    walk(widget)
+    return " ".join(part for part in parts if part)
+
+
+class FilterBar(urwid.WidgetWrap):
+    """Incremental list filter bar triggered by the ``/`` key."""
+
+    def __init__(
+        self,
+        *,
+        on_change: Any,
+        on_submit: Any,
+        on_cancel: Any,
+    ) -> None:
+        self._on_change = on_change
+        self._on_submit = on_submit
+        self._on_cancel = on_cancel
+        self._edit = urwid.Edit(("key", "/ "), "")
+        urwid.connect_signal(self._edit, "change", self._handle_change)
+        super().__init__(urwid.AttrMap(self._edit, "body"))
+
+    def _handle_change(self, _edit: urwid.Edit, text: str) -> None:
+        self._on_change(text)
+
+    def keypress(self, size: tuple[int, int], key: str) -> str | None:
+        if key == "esc":
+            self._on_cancel()
+            return None
+        if key == "enter":
+            self._on_submit(self._edit.edit_text)
+            return None
+        return super().keypress(size, key)
+
+    def activate(self, text: str = "") -> None:
+        self._edit.set_edit_text(text)
+        self._edit.set_edit_pos(len(text))
+
+    def deactivate(self) -> None:
+        self._edit.set_edit_text("")
+
+
 def format_bytes(num_bytes: int | None, *, unit_system: str = "binary") -> str:
     """Format byte counts into binary (IEC) or decimal (SI) units."""
     if num_bytes is None:
@@ -72,7 +158,9 @@ class Card(urwid.WidgetWrap):
     """Framed section container using urwid.LineBox with themed title and border."""
 
     def __init__(self, title: str, widgets: list[urwid.Widget]) -> None:
-        self.pile = urwid.Pile(widgets if widgets else [urwid.Text("")])
+        self.title = title
+        self.widgets = list(widgets)
+        self.pile = urwid.Pile(self.widgets if self.widgets else [urwid.Text("")])
         padded = urwid.Padding(self.pile, left=1, right=1)
         box = urwid.LineBox(
             urwid.AttrMap(padded, "body"),
@@ -81,6 +169,29 @@ class Card(urwid.WidgetWrap):
             title_attr="card_title",
         )
         super().__init__(urwid.AttrMap(box, "card_border"))
+
+    def filtered(self, query: str) -> "Card | None":
+        """Return a card containing only rows matching *query*, or None."""
+        if not query:
+            return Card(self.title, self.widgets)
+        needle = query.lower()
+        kept: list[urwid.Widget] = []
+        matched = False
+        for widget in self.widgets:
+            if isinstance(widget, SelectableRow):
+                if needle in widget_search_text(widget).lower():
+                    kept.append(widget)
+                    matched = True
+                continue
+            if isinstance(widget, (urwid.Columns, urwid.Divider)):
+                kept.append(widget)
+                continue
+            if needle in widget_search_text(widget).lower():
+                kept.append(widget)
+                matched = True
+        if not matched:
+            return None
+        return Card(self.title, kept)
 
 
 class KeyValueRow(urwid.WidgetWrap):
@@ -172,6 +283,15 @@ class VimListBox(urwid.ListBox):
     """ListBox supporting j/k movement plus page scrolling inside tall cards."""
 
     def keypress(self, size: tuple[int, int], key: str) -> str | None:
+        if key == "g":
+            if len(self.body):
+                self.set_focus(0)
+            return None
+        if key == "G":
+            if len(self.body):
+                self.set_focus(len(self.body) - 1)
+            return None
+
         key = normalize_shortcut(key)
 
         if key == "j":

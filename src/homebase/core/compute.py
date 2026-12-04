@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import platform
+import re
 import time
 
 from homebase.config import ComputeConfig
@@ -11,6 +12,8 @@ from homebase.models import ComputeInfo, CpuInfo, GpuInfo, MemoryInfo, SensorRea
 
 _PREV_CPU_TIMES: tuple[int, int] | None = None
 _STATIC_GPU_PCI: list[dict[str, str]] | None = None
+_POWER_PROFILE_LINE = re.compile(r"^\s*\*?\s*([a-zA-Z0-9_-]+)\s*:")
+
 
 
 def _read_text(path: Path) -> str | None:
@@ -73,6 +76,42 @@ def _sample_cpu_usage() -> float:
         return 0.0
     usage = ((delta_total - delta_idle) / delta_total) * 100.0
     return round(max(0.0, min(100.0, usage)), 1)
+
+
+def get_power_profile() -> tuple[str | None, tuple[str, ...]]:
+    """Return the active power-profiles-daemon profile and available profiles."""
+    if not check_tool("powerprofilesctl"):
+        return None, ()
+
+    active: str | None = None
+    active_res = run_command(["powerprofilesctl", "get"])
+    if active_res.ok and active_res.stdout.strip():
+        active = active_res.stdout.strip().splitlines()[0].strip() or None
+
+    profiles: list[str] = []
+    list_res = run_command(["powerprofilesctl", "list"])
+    if list_res.ok:
+        for line in list_res.stdout.splitlines():
+            match = _POWER_PROFILE_LINE.match(line)
+            if not match:
+                continue
+            name = match.group(1).strip()
+            if name and name not in profiles:
+                profiles.append(name)
+    return active, tuple(profiles)
+
+
+def set_power_profile(profile: str) -> tuple[bool, str]:
+    """Switch the active power profile via powerprofilesctl."""
+    name = profile.strip()
+    if not name:
+        return False, "No power profile specified"
+    if not check_tool("powerprofilesctl"):
+        return False, "Missing system tool: powerprofilesctl"
+    res = run_command(["powerprofilesctl", "set", name])
+    if res.ok:
+        return True, name
+    return False, res.error or f"Failed to set power profile {name}"
 
 
 def get_cpu_info() -> CpuInfo:
@@ -151,6 +190,7 @@ def get_cpu_info() -> CpuInfo:
         except OSError:
             pass
 
+    power_profile, available_profiles = get_power_profile()
     return CpuInfo(
         model=model,
         physical_cores=physical_cores,
@@ -161,6 +201,8 @@ def get_cpu_info() -> CpuInfo:
         governor=governor,
         usage_percent=_sample_cpu_usage(),
         load_avg=load_avg,
+        power_profile=power_profile,
+        available_profiles=available_profiles,
     )
 
 

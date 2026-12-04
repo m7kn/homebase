@@ -1,12 +1,22 @@
-"""Systemd service state and unit health collector."""
+"""Systemd service state, unit health, and container runtime collector."""
+
+import json
+from typing import Literal
 
 from homebase.config import ServicesConfig
-from homebase.core.runner import run_command, run_json
-from homebase.models import ServicesInfo, SystemdUnit
+from homebase.core.runner import check_tool, run_command, run_json
+from homebase.models import ActionResult, ContainerInfo, ServicesInfo, SystemdUnit
+
+ServiceScope = Literal["system", "user"]
+ContainerAction = Literal["start", "stop", "restart"]
 
 
-def _get_systemd_state() -> str:
-    res = run_command(["systemctl", "is-system-running"])
+def _scope_args(scope: str) -> list[str]:
+    return ["--user"] if scope == "user" else []
+
+
+def _get_systemd_state(scope: str = "system") -> str:
+    res = run_command(["systemctl", *_scope_args(scope), "is-system-running"])
     out = res.stdout.strip()
     if out:
         return out
@@ -52,11 +62,25 @@ def _units_from_plain(stdout: str) -> tuple[SystemdUnit, ...]:
     return tuple(units)
 
 
-def _query_units(state: str, *, unit_type: str | None = None) -> tuple[SystemdUnit, ...]:
+def _query_units(
+    state: str,
+    *,
+    unit_type: str | None = None,
+    scope: str = "system",
+) -> tuple[SystemdUnit, ...]:
     """Query systemd units for a given state, using JSON with a plain fallback."""
     common = [f"--type={unit_type}"] if unit_type else []
+    scope_args = _scope_args(scope)
     data, res = run_json(
-        ["systemctl", "list-units", *common, f"--state={state}", "--output=json", "--no-pager"]
+        [
+            "systemctl",
+            *scope_args,
+            "list-units",
+            *common,
+            f"--state={state}",
+            "--output=json",
+            "--no-pager",
+        ]
     )
     if isinstance(data, list):
         return _units_from_json(data)
@@ -73,6 +97,7 @@ def _query_units(state: str, *, unit_type: str | None = None) -> tuple[SystemdUn
     plain_res = run_command(
         [
             "systemctl",
+            *scope_args,
             "list-units",
             *common,
             f"--state={state}",
@@ -86,9 +111,9 @@ def _query_units(state: str, *, unit_type: str | None = None) -> tuple[SystemdUn
     return _units_from_plain(plain_res.stdout)
 
 
-def _get_failed_units(ignored: list[str]) -> tuple[SystemdUnit, ...]:
+def _get_failed_units(ignored: list[str], scope: str = "system") -> tuple[SystemdUnit, ...]:
     ignored_set = {name.strip() for name in ignored if name.strip()}
-    units = _query_units("failed")
+    units = _query_units("failed", scope=scope)
     if not ignored_set:
         return units
     return tuple(unit for unit in units if unit.name not in ignored_set)
@@ -107,23 +132,130 @@ def _sort_with_pinned(units: tuple[SystemdUnit, ...], pinned: list[str]) -> tupl
     return tuple(ordered)
 
 
-def _get_running_services(pinned: list[str]) -> tuple[SystemdUnit, ...]:
-    return _sort_with_pinned(_query_units("running", unit_type="service"), pinned)
+def _get_running_services(pinned: list[str], scope: str = "system") -> tuple[SystemdUnit, ...]:
+    return _sort_with_pinned(_query_units("running", unit_type="service", scope=scope), pinned)
 
 
-def get_services_data(config: ServicesConfig | None = None) -> ServicesInfo:
-    """Collect systemd state, failed units, and running services."""
-    filters = config if config is not None else ServicesConfig()
-    running = _get_running_services(filters.pinned_units) if filters.show_running else ()
-    return ServicesInfo(
-        system_state=_get_systemd_state(),
-        failed_units=_get_failed_units(filters.ignored_failed_units),
-        running_services=running,
+def detect_container_runtime() -> str | None:
+    """Return the first available container runtime executable."""
+    for tool in ("docker", "podman"):
+        if check_tool(tool):
+            return tool
+    return None
+
+
+def _normalize_container(entry: dict[str, object], runtime: str) -> ContainerInfo | None:
+    name = entry.get("Names") or entry.get("Name") or ""
+    if isinstance(name, list):
+        name = name[0] if name else ""
+    container_id = str(entry.get("ID") or entry.get("Id") or "")[:12]
+    if not name and not container_id:
+        return None
+    ports = entry.get("Ports")
+    if isinstance(ports, list):
+        ports_text = ", ".join(str(item) for item in ports)
+    else:
+        ports_text = str(ports or "")
+    return ContainerInfo(
+        id=container_id,
+        name=str(name or container_id),
+        image=str(entry.get("Image") or ""),
+        state=str(entry.get("State") or ""),
+        status=str(entry.get("Status") or ""),
+        ports=ports_text,
+        runtime=runtime,
     )
 
 
-def get_unit_status(unit_name: str) -> str:
+def get_containers() -> tuple[str | None, tuple[ContainerInfo, ...]]:
+    """Collect Docker/Podman containers via ``ps -a --format json``."""
+    runtime = detect_container_runtime()
+    if runtime is None:
+        return None, ()
+    res = run_command([runtime, "ps", "-a", "--format", "json"])
+    if not res.ok or not res.stdout.strip():
+        return runtime, ()
+
+    entries: list[object] = []
+    try:
+        parsed = json.loads(res.stdout)
+    except (json.JSONDecodeError, ValueError):
+        for line in res.stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entries.append(json.loads(line))
+            except (json.JSONDecodeError, ValueError):
+                continue
+    else:
+        entries = parsed if isinstance(parsed, list) else [parsed]
+
+    containers: list[ContainerInfo] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        normalized = _normalize_container(entry, runtime)
+        if normalized is not None:
+            containers.append(normalized)
+    return runtime, tuple(containers)
+
+
+def get_container_logs(name: str, tail: int = 100) -> str:
+    """Fetch recent container logs through the detected runtime."""
+    runtime = detect_container_runtime()
+    if runtime is None:
+        return "No Docker or Podman runtime detected."
+    res = run_command([runtime, "logs", "--tail", str(tail), name])
+    output = res.stdout.strip() or res.stderr.strip() or res.error
+    return output or f"No logs available for {name}"
+
+
+def container_action(name: str, action: ContainerAction) -> ActionResult:
+    """Start, stop, or restart a container."""
+    if action not in ("start", "stop", "restart"):
+        return ActionResult(success=False, message=f"Unknown container action: {action}")
+    runtime = detect_container_runtime()
+    if runtime is None:
+        return ActionResult(success=False, message="No Docker or Podman runtime detected")
+    res = run_command([runtime, action, name])
+    if res.ok:
+        return ActionResult(success=True, message=name)
+    return ActionResult(success=False, message=res.error or f"Failed to {action} {name}")
+
+
+def get_services_data(
+    config: ServicesConfig | None = None,
+    *,
+    scope: ServiceScope = "system",
+) -> ServicesInfo:
+    """Collect systemd state, failed units, running services, and containers."""
+    filters = config if config is not None else ServicesConfig()
+    running = _get_running_services(filters.pinned_units, scope) if filters.show_running else ()
+    runtime, containers = get_containers()
+    return ServicesInfo(
+        system_state=_get_systemd_state(scope),
+        failed_units=_get_failed_units(filters.ignored_failed_units, scope),
+        running_services=running,
+        scope=scope,
+        containers=containers,
+        container_runtime=runtime,
+    )
+
+
+def collect_services(
+    scope: ServiceScope = "system",
+    *,
+    config: ServicesConfig | None = None,
+) -> ServicesInfo:
+    """Collect systemd data for a system or user scope."""
+    return get_services_data(config, scope=scope)
+
+
+def get_unit_status(unit_name: str, scope: ServiceScope = "system") -> str:
     """Fetch detailed status and recent journal lines for a systemd unit."""
-    res = run_command(["systemctl", "status", unit_name, "-n", "20", "--no-pager"])
+    res = run_command(
+        ["systemctl", *_scope_args(scope), "status", unit_name, "-n", "20", "--no-pager"]
+    )
     output = res.stdout.strip() or res.stderr.strip() or res.error
     return output or f"No status available for {unit_name}"

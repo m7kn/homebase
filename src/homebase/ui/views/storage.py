@@ -76,6 +76,10 @@ class StorageView(BaseView):
 
         label_str = dev.label or "—"
         fs_str = dev.fstype or "—"
+        if dev.btrfs_subvolume:
+            fs_str = f"{fs_str} ({dev.btrfs_subvolume})"
+        elif dev.btrfs_compress:
+            fs_str = f"{fs_str} ({dev.btrfs_compress})"
         size_str = self._fmt(dev.size_bytes)
         free_str = self._fmt(dev.avail_bytes) if dev.avail_bytes is not None else "—"
 
@@ -171,6 +175,16 @@ class StorageView(BaseView):
             Card(s.storage.mounted_section_title, tree_widgets),
             Card(s.storage.unmounted_section_title, unmounted_widgets),
         ]
+        if self._data.zfs_status:
+            healthy = "all pools are healthy" in self._data.zfs_status.lower()
+            attr = "ok" if healthy else "warn"
+            cards.insert(
+                0,
+                Card(
+                    s.storage.zfs_status_title,
+                    [urwid.Text((attr, self._data.zfs_status))],
+                ),
+            )
         if self._show_system_mounts:
             cards.append(self._make_system_mounts_card())
         self._replace_items(cards)

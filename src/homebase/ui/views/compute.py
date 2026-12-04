@@ -6,7 +6,7 @@ import urwid
 
 from homebase.config import AppConfig
 from homebase.core import compute
-from homebase.models import ComputeInfo
+from homebase.models import ComputeInfo, CpuInfo
 from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
 from homebase.ui.widgets import (
@@ -64,6 +64,32 @@ class ComputeView(BaseView):
             widgets.append(KeyValueRow(s.common.freq_label, " ".join(freq_parts)))
         if cpu.governor:
             widgets.append(KeyValueRow(s.common.governor_label, cpu.governor))
+        if cpu.power_profile or cpu.available_profiles:
+            widgets.append(
+                SelectableRow(
+                    KeyValueRow(
+                        s.compute.power_profile_label,
+                        cpu.power_profile or "—",
+                    ),
+                    payload=cpu,
+                    hint_kind="none",
+                )
+            )
+        if cpu.available_profiles:
+            widgets.append(
+                KeyValueRow(
+                    s.compute.available_profiles_label,
+                    ", ".join(cpu.available_profiles),
+                )
+            )
+        else:
+            widgets.append(
+                KeyValueRow(
+                    s.compute.available_profiles_label,
+                    s.compute.no_power_profiles,
+                    value_attr="muted",
+                )
+            )
         widgets.append(
             urwid.Columns(
                 [
@@ -227,19 +253,62 @@ class ComputeView(BaseView):
         ]
         self._replace_items(cards)
 
+    def _set_power_profile(self, profile: str) -> None:
+        self._callbacks.show_status(
+            self._strings.status.working_target.format(
+                action=self._strings.modals.act_set_power_profile,
+                target=profile,
+            )
+        )
+        self._callbacks.redraw()
+        success, message = compute.set_power_profile(profile)
+        if success:
+            self._callbacks.show_status(
+                self._strings.status.power_profile_set.format(profile=profile)
+            )
+            self._callbacks.refresh_active(force_static=False)
+        else:
+            self._callbacks.show_status(
+                self._strings.status.action_failed.format(
+                    action=self._strings.modals.act_set_power_profile,
+                    reason=message,
+                ),
+                is_error=True,
+            )
+        self._callbacks.redraw()
+
     def handle_key(self, key: str) -> bool:
         key = normalize_shortcut(key)
+        row = self.get_focused_row()
+        if row is None:
+            return False
+        if isinstance(row.payload, CpuInfo):
+            if key == "c" and row.payload.power_profile:
+                self._callbacks.copy_text(row.payload.power_profile)
+                return True
+            return False
         if key != "c":
             return False
-        row = self.get_focused_row()
-        if row is None or not isinstance(row.payload, str):
+        if not isinstance(row.payload, str):
             return False
         self._callbacks.copy_text(row.payload)
         return True
 
     def get_context_actions(self) -> list[tuple[str, str, Callable[[], None]]]:
         row = self.get_focused_row()
-        if row is not None and isinstance(row.payload, str) and row.payload:
+        if row is None:
+            return []
+        if isinstance(row.payload, CpuInfo):
+            cpu = row.payload
+            return [
+                (
+                    self._strings.modals.act_set_power_profile + f": {profile}",
+                    "",
+                    lambda p=profile: self._set_power_profile(p),
+                )
+                for profile in cpu.available_profiles
+            ]
+        if isinstance(row.payload, str) and row.payload:
             value = row.payload
             return [(self._strings.modals.act_copy_value, "c", lambda: self._callbacks.copy_text(value))]
         return []

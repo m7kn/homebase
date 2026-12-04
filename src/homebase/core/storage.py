@@ -98,6 +98,27 @@ def _extract_mountpoint(node: dict[str, Any]) -> str | None:
     return None
 
 
+def _extract_mount_option(options: object, name: str) -> str | None:
+    """Extract a single ``name=value`` option from a mount options string."""
+    if not isinstance(options, str):
+        return None
+    prefix = f"{name}="
+    for token in options.split(","):
+        if token.startswith(prefix):
+            value = token[len(prefix) :].strip()
+            if value:
+                return value
+    return None
+
+
+def _extract_btrfs_subvolume(options: object) -> str | None:
+    return _extract_mount_option(options, "subvol")
+
+
+def _extract_btrfs_compress(options: object) -> str | None:
+    return _extract_mount_option(options, "compress")
+
+
 def _flatten_findmnt(entries: list[dict[str, Any]], mapping: dict[str, dict[str, Any]]) -> None:
     for entry in entries:
         source = entry.get("source")
@@ -362,6 +383,16 @@ def _parse_block_node(
         if isinstance(fm_fs, str) and fm_fs:
             fstype = fm_fs
 
+    mount_options = fm_entry.get("options") if fm_entry else None
+    btrfs_subvolume = _extract_btrfs_subvolume(mount_options)
+    btrfs_compress = _extract_btrfs_compress(mount_options)
+    if mountpoint is not None and btrfs_subvolume is None and fstype == "btrfs":
+        for entry in _read_proc_mounts():
+            if entry.get("target") == mountpoint:
+                btrfs_subvolume = _extract_btrfs_subvolume(entry.get("options"))
+                btrfs_compress = _extract_btrfs_compress(entry.get("options"))
+                break
+
     if not show_system_mounts and _is_hidden_device(
         kname, dev_type, fstype, mountpoint, filters
     ):
@@ -435,6 +466,8 @@ def _parse_block_node(
         transport=node.get("tran") or None,
         model=model,
         smart_status=smart_status,
+        btrfs_subvolume=btrfs_subvolume,
+        btrfs_compress=btrfs_compress,
         children=tuple(parsed_children),
     )
 
@@ -575,6 +608,19 @@ def _collect_system_mounts(devices: tuple[BlockDevice, ...]) -> list[SystemMount
     return [by_mountpoint[key] for key in sorted(by_mountpoint)]
 
 
+def get_zfs_status() -> str | None:
+    """Return ``zpool status -x`` health text when ZFS pools are present."""
+    res = run_command(["zpool", "status", "-x"])
+    if res.tool_missing:
+        return None
+    output = (res.stdout or res.stderr).strip()
+    if not output:
+        return None
+    if "no pools available" in output.lower():
+        return None
+    return output
+
+
 def get_storage_data(
     *,
     config: StorageConfig | None = None,
@@ -625,6 +671,7 @@ def get_storage_data(
         devices=devices_tuple,
         unmounted_partitions=tuple(unmounted),
         system_mounts=system_mounts,
+        zfs_status=get_zfs_status(),
     )
 
 

@@ -50,6 +50,13 @@ def _is_sensitive(name: str, config: EnvironmentConfig) -> bool:
     return any(marker.upper() in upper for marker in _active_patterns(config))
 
 
+def mask_value(name: str, value: str, config: EnvironmentConfig) -> str:
+    """Return the masked value for a sensitive variable when masking is enabled."""
+    if config.mask_sensitive and _is_sensitive(name, config):
+        return MASKED_VALUE
+    return value
+
+
 def _collect_key_variables(config: EnvironmentConfig) -> list[tuple[str, str]]:
     """Return always-present key variables first, then optional ones that are set."""
     items: list[tuple[str, str]] = [

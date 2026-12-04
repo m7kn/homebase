@@ -1,6 +1,7 @@
-"""Places view (category 6): Quick access XDG directories, system paths, and bookmarks."""
+"""Places view (category 8): Quick access XDG directories, system paths, and bookmarks."""
 
 from collections.abc import Callable
+from pathlib import Path
 
 import urwid
 
@@ -25,6 +26,7 @@ class PlacesView(BaseView):
         super().__init__(strings, callbacks, config)
         self._places_config = places_config if places_config is not None else self._config.places
         self._items: tuple[PlaceItem, ...] = ()
+        self._dir_sizes: dict[str, int] = {}
 
     def _fmt(self, value: int | None) -> str:
         return format_bytes(value, unit_system=self._config.compute.unit_system)
@@ -40,6 +42,7 @@ class PlacesView(BaseView):
                 [
                     ("weight", 1, urwid.Text(("header", s.places.col_name), wrap="clip")),
                     ("weight", 2, urwid.Text(("header", s.places.col_path), wrap="clip")),
+                    ("fixed", 14, urwid.Text(("header", s.places.col_size), align="right", wrap="clip")),
                     ("fixed", 16, urwid.Text(("header", s.places.col_free), align="right", wrap="clip")),
                 ],
                 dividechars=1,
@@ -63,10 +66,17 @@ class PlacesView(BaseView):
                     free_attr = "muted"
                     path_attr = "muted"
 
+                size_bytes = self._dir_sizes.get(item.path)
+                size_str = (
+                    self._fmt(size_bytes)
+                    if size_bytes is not None
+                    else s.places.size_not_calculated
+                )
                 row = urwid.Columns(
                     [
                         ("weight", 1, urwid.Text(("key", item.name), wrap="clip")),
                         ("weight", 2, urwid.Text((path_attr, item.path), wrap="clip")),
+                        ("fixed", 14, urwid.Text((path_attr, size_str), align="right", wrap="clip")),
                         ("fixed", 16, urwid.Text((free_attr, free_str), align="right", wrap="clip")),
                     ],
                     dividechars=1,
@@ -74,6 +84,59 @@ class PlacesView(BaseView):
                 widgets.append(SelectableRow(row, payload=item, hint_kind="place"))
 
         self._replace_items([Card(s.places.places_card_title, widgets)])
+
+    def _calculate_size(self, item: PlaceItem) -> None:
+        s = self._strings
+        if not item.exists:
+            self._callbacks.show_status(
+                s.status.action_failed.format(
+                    action=s.places.col_size,
+                    reason=s.status.missing_directory.format(target=item.path),
+                ),
+                is_error=True,
+            )
+            return
+
+        def on_complete(size: int) -> None:
+            self._dir_sizes[item.path] = size
+            self._callbacks.show_status(
+                s.status.dir_size_result.format(
+                    target=item.name,
+                    size=self._fmt(size),
+                )
+            )
+            self._callbacks.refresh_active(force_static=False)
+
+        self._callbacks.run_background(
+            lambda: places.calculate_dir_size(Path(item.path)),
+            on_complete,
+            message=s.status.dir_size_running.format(target=item.name),
+        )
+
+    def _mount_iso(self, item: PlaceItem) -> None:
+        s = self._strings
+        self._callbacks.show_status(
+            s.status.working_target.format(
+                action=s.modals.act_mount_iso,
+                target=item.path,
+            )
+        )
+        self._callbacks.redraw()
+        res = places.mount_iso(Path(item.path))
+        if res.success:
+            self._callbacks.show_status(
+                s.status.iso_mounted.format(target=res.message)
+            )
+        else:
+            self._callbacks.show_status(
+                s.status.action_failed.format(
+                    action=s.modals.act_mount_iso,
+                    reason=res.message,
+                ),
+                is_error=True,
+            )
+        self._callbacks.refresh_active(force_static=False)
+        self._callbacks.redraw()
 
     def handle_key(self, key: str) -> bool:
         key = normalize_shortcut(key)
@@ -90,6 +153,9 @@ class PlacesView(BaseView):
         if key == "c":
             self._callbacks.copy_text(item.path)
             return True
+        if key == "d":
+            self._calculate_size(item)
+            return True
         return False
 
     def get_context_actions(self) -> list[tuple[str, str, Callable[[], None]]]:
@@ -98,8 +164,14 @@ class PlacesView(BaseView):
             return []
         item = row.payload
         s = self._strings
-        return [
+        actions_list: list[tuple[str, str, Callable[[], None]]] = [
             (s.modals.act_open_fm, "Enter/o", lambda: self._callbacks.open_path(item.path)),
             (s.modals.act_open_shell, "s", lambda: self._callbacks.open_shell(item.path)),
             (s.modals.act_copy_path, "c", lambda: self._callbacks.copy_text(item.path)),
+            (s.places.col_size, "d", lambda: self._calculate_size(item)),
         ]
+        if item.path.lower().endswith(".iso"):
+            actions_list.append(
+                (s.modals.act_mount_iso, "", lambda: self._mount_iso(item))
+            )
+        return actions_list

@@ -73,6 +73,14 @@ class OverviewView(BaseView):
             KeyValueRow(s.common.user_label, host.user),
             KeyValueRow(s.overview.session_label, host.session_type),
         ]
+        if data.reboot_required:
+            rows.append(
+                KeyValueRow(
+                    s.overview.reboot_label,
+                    data.reboot_reason or s.overview.reboot_required_badge,
+                    value_attr="warn",
+                )
+            )
         return Card(s.overview.host_card_title, rows)
 
     def _build_drives_card(self, data: OverviewData) -> Card:

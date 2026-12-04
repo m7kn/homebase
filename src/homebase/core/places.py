@@ -6,7 +6,7 @@ from pathlib import Path
 
 from homebase.config import PlacesConfig
 from homebase.core.runner import check_tool, run_command
-from homebase.models import PlaceItem
+from homebase.models import ActionResult, PlaceItem
 
 _XDG_KEYS = (
     ("Desktop", "XDG_DESKTOP_DIR", "DESKTOP"),
@@ -70,6 +70,58 @@ def _stat_place(name: str, raw_path: str) -> PlaceItem:
         avail_bytes=avail_bytes,
         total_bytes=total_bytes,
     )
+
+
+def calculate_dir_size(path: Path) -> int:
+    """Recursively sum file sizes without crossing filesystem mountpoints."""
+    try:
+        root_device = path.stat().st_dev
+    except OSError:
+        return 0
+
+    total = 0
+    stack: list[Path] = [path]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stat = entry.stat(follow_symlinks=False)
+                            if stat.st_dev == root_device:
+                                stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
+def mount_iso(path: Path) -> ActionResult:
+    """Mount an ISO image through udisksctl loop-setup, with Polkit fallback."""
+    target = path.expanduser()
+    if not target.is_file():
+        return ActionResult(success=False, message=f"File not found: {target}")
+    if target.suffix.lower() != ".iso":
+        return ActionResult(success=False, message=f"Not an ISO image: {target}")
+    if not check_tool("udisksctl"):
+        return ActionResult(success=False, message="Missing system tool: udisksctl")
+
+    res = run_command(
+        ["udisksctl", "loop-setup", "-f", str(target), "--no-user-interaction"]
+    )
+    if not res.ok and "NotAuthorized" in res.stderr:
+        res = run_command(["udisksctl", "loop-setup", "-f", str(target)])
+    if not res.ok:
+        return ActionResult(success=False, message=res.error or f"Failed to mount {target}")
+
+    message = res.stdout.strip() or str(target)
+    return ActionResult(success=True, message=message)
 
 
 def get_places(config: PlacesConfig | None = None) -> tuple[PlaceItem, ...]:

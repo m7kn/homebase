@@ -6,21 +6,22 @@ A lightweight, keyboard-driven terminal system dashboard (TUI) for Linux built w
 
 ## Features
 
-- **1. Overview** – System identity, interactive drives/partitions list, CPU/RAM/Swap/GPU resource snapshot, and active network status.
-- **2. Compute** – CPU details & frequencies, memory/swap, GPU & VRAM (`nvidia-smi` / AMD DRM sysfs), and hwmon temperature/fan sensors.
-- **3. Storage** – Hierarchical block device tree (`lsblk` + `findmnt` + `udisksctl` SMART), unmounted volume discovery, system/virtual mount toggle, passwordless D-Bus `udisksctl` mount / unmount / safe power-off (with interactive Polkit auth fallback), and UUID clipboard copy.
-- **4. Network** – Interfaces (state, MAC, IPv4/IPv6, link speed, RX/TX, VPN detection), default gateway & DNS, and SMB/NFS/SSHFS shares (`findmnt` + `/etc/fstab`).
-- **5. Devices** – Batteries, USB peripherals, and PCIe controllers/cards (`lsusb` + `lspci`).
-- **6. Services** – `systemd` system state, failed units list, running services, and a scrollable `systemctl status` log viewer.
+- **1. Overview** – System identity with reboot-required detection, interactive drives/partitions list, CPU/RAM/Swap/GPU resource snapshot, and active network status.
+- **2. Compute** – CPU details & frequencies, governor, `power-profiles-daemon` active/available profiles with on-demand switching, memory/swap, GPU & VRAM (`nvidia-smi` / AMD DRM sysfs), and hwmon temperature/fan sensors.
+- **3. Storage** – Hierarchical block device tree (`lsblk` + `findmnt` + `udisksctl` SMART), Btrfs subvolume/compression notes, ZFS pool health (`zpool status -x`), unmounted volume discovery, system/virtual mount toggle, passwordless D-Bus `udisksctl` mount / unmount / safe power-off (with interactive Polkit auth fallback), and UUID clipboard copy.
+- **4. Network** – Interfaces (state, MAC, IPv4/IPv6, link speed, RX/TX, VPN detection), default gateway & DNS, SMB/NFS/SSHFS shares (`findmnt` + `/etc/fstab`), a listening TCP/UDP ports table (`ss` with `/proc/net/*` fallback), on-demand connectivity diagnostics (`t`), and WireGuard/Tailscale peer status.
+- **5. Devices** – Batteries, USB peripherals, PCIe controllers/cards (`lsusb` + `lspci`), Bluetooth controllers/devices with connect/disconnect/power/remove actions, and the default audio output/volume (`wpctl` with `pactl` fallback).
+- **6. Services** – `systemd` system and user unit views (`U` to toggle), failed units list, running services, a scrollable `systemctl status` log viewer, and Docker/Podman container overview with logs and start/stop/restart actions.
 - **7. Environment** – OS/kernel identity, uptime, desktop/Wayland session, shell, editor, terminal, Python version, key system/XDG/display/developer variables, `PATH` entries with existence checks, and a masked table of all environment variables.
-- **8. Places** – Home, root, XDG user directories, mount directories, and custom TOML bookmarks with free-space reporting, configurable file manager launch, and subshell spawn.
+- **8. Places** – Home, root, XDG user directories, mount directories, and custom TOML bookmarks with free-space reporting, on-demand background directory sizing (`d`), rootless `.iso` loop mounting, configurable file manager launch, and subshell spawn.
+- **Global** – Incremental `/` filtering, `g`/`G` list jumps, and diagnostic report export (`e` or `--export json|md`) with sensitive-value masking.
 
 ## Requirements
 
 - **Prebuilt binary (`Linux x86_64`):** No Python installation required.
 - **Running from source:** Python `>= 3.12` and `urwid >= 2.6.0`.
 - **Standard Linux CLI utilities:** `lsblk`, `findmnt`, `ip`.
-- **Optional utilities (graceful fallback when absent):** `udisksctl` (`udisks2`), `lspci` (`pciutils`), `lsusb` (`usbutils`), `smartctl`, `nvidia-smi`, `sensors`, `systemctl`, `wl-copy` / `xclip` / `xsel`, `xdg-open`, and terminal file managers (`yazi`, `ranger`, `lf`, `mc`, `nnn`, `vifm`).
+- **Optional utilities (graceful fallback when absent):** `udisksctl` (`udisks2`), `lspci` (`pciutils`), `lsusb` (`usbutils`), `smartctl`, `nvidia-smi`, `sensors`, `systemctl`, `bluetoothctl`, `rfkill` sysfs, `powerprofilesctl`, `wpctl` / `pactl`, `zpool`, `ss`, `tailscale`, `wg`, `docker` / `podman`, `wl-copy` / `xclip` / `xsel`, `xdg-open`, and terminal file managers (`yazi`, `ranger`, `lf`, `mc`, `nnn`, `vifm`).
 
 ## Installation & Running
 
@@ -73,6 +74,7 @@ PYTHONPATH=src python3 -m homebase
 - `--print-config` – Print the default TOML template to stdout and exit
 - `--category {1..8}` – Start directly on category `1–8`
 - `--check-core` – Run all core collectors and print a system summary
+- `--export {json,md}` – Print a full diagnostic report to stdout and exit
 
 ## Keyboard Shortcuts
 
@@ -80,18 +82,24 @@ PYTHONPATH=src python3 -m homebase
 | :--- | :--- |
 | `1` – `8` | Jump directly to category |
 | `Up` / `Down` or `j` / `k` | Navigate sidebar or items |
+| `g` / `G` | Jump to top / bottom of the active list |
+| `/` | Incremental list filter (`Esc` clears, `Enter` locks and returns to the list) |
 | `Tab` / `Right` / `l` | Focus main content panel |
 | `Shift+Tab` / `Left` / `h` | Return focus to sidebar |
-| `Enter` / `o` | Open in file manager (or view unit logs in Services) |
+| `Enter` / `o` | Open in file manager, connect/disconnect Bluetooth, or view unit/container logs |
 | `s` | Open interactive subshell in selected path |
 | `m` / `u` | Mount / Unmount selected partition or share |
 | `P` | Safely power off removable drive (`udisksctl power-off`) |
-| `c` | Copy primary identifier (UUID, IP, unit name, path) |
+| `c` | Copy primary identifier (UUID, IP, MAC, unit, path, value) |
+| `d` | Calculate the selected place's directory size in the background |
+| `t` | Run on-demand network connectivity diagnostics (Network) |
+| `U` | Toggle system / user `systemd` units (Services) |
+| `e` | Export a diagnostic Markdown report to `~/homebase-report.md` |
 | `.` | Toggle system & virtual mounts visibility (`tmpfs`, `proc`, `sysfs`, etc.) |
 | `r` / `F5` | Force refresh active view |
 | `F10` / `Space` / `:` | Open context-sensitive Actions menu |
 | `?` / `F1` | Open Help & tool diagnostics |
-| `Esc` | Close modal or return focus to sidebar |
+| `Esc` | Close modal, clear an active filter, or return focus to sidebar |
 | `q` / `Ctrl+C` | Quit |
 
 ## Configuration (`~/.config/homebase/config.toml`)
@@ -132,7 +140,8 @@ found, `file_manager` stays empty and `xdg-open` is used.
 - `[theme]` – `preset` (`dark` / `solarized` / `light`) plus optional `border`, `accent`, `ok`, `warn`, `err`, `muted`, `selected_bg`, `selected_fg` overrides
 - `[compute]` – `unit_system` (`binary` GiB/MiB or `decimal` GB/MB), `temp_unit` (`celsius` / `fahrenheit`), and `cpu_*`, `ram_*`, `temp_*` warn/crit thresholds
 - `[storage]` – loop/zram hiding, `excluded_fstypes`, `excluded_mountpoints`, `protected_mountpoints`, `usage_warn` / `usage_crit`, `file_manager` (empty = `xdg-open`, otherwise auto-detected terminal or graphical manager, e.g. `"yazi"` or `"thunar"`), and `file_manager_terminal` (`false` = graphical, launched silently in the background; `true` = terminal file manager such as `yazi`, `ranger`, `lf`, `mc`, `nnn`, `vifm`, run in the current terminal)
-- `[network]` – `hide_loopback`, `hide_virtual` (`veth*`, `docker*`, `virbr*`, `br-*`)
+- `[network]` – `hide_loopback`, `hide_virtual` (`veth*`, `docker*`, `virbr*`, `br-*`), `show_listening_ports`, `hide_localhost_ports`, `check_public_ip`, `connectivity_domain`
+- `[devices]` – `hide_disconnected_bluetooth`
 - `[services]` – `show_running`, `pinned_units`, `ignored_failed_units`
 - `[environment]` – `extra_key_variables`, `mask_sensitive`, `sensitive_patterns`, `unmasked_whitelist`
 - `[places]` – `show_defaults`, `hide_missing`, and `[[places.custom]]` bookmarks
@@ -180,6 +189,13 @@ file_manager_terminal = false  # false = graphical (background), true = yazi / r
 [network]
 hide_loopback = false
 hide_virtual = false
+show_listening_ports = true
+hide_localhost_ports = false
+check_public_ip = false
+connectivity_domain = "example.com"
+
+[devices]
+hide_disconnected_bluetooth = false
 
 [services]
 show_running = true

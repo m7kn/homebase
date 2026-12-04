@@ -114,6 +114,15 @@ class StorageConfig:
 class NetworkConfig:
     hide_loopback: bool = False
     hide_virtual: bool = False
+    show_listening_ports: bool = True
+    hide_localhost_ports: bool = False
+    check_public_ip: bool = False
+    connectivity_domain: str = "example.com"
+
+
+@dataclass(frozen=True)
+class DevicesConfig:
+    hide_disconnected_bluetooth: bool = False
 
 
 @dataclass(frozen=True)
@@ -168,6 +177,7 @@ class AppConfig:
     compute: ComputeConfig = field(default_factory=ComputeConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
     network: NetworkConfig = field(default_factory=NetworkConfig)
+    devices: DevicesConfig = field(default_factory=DevicesConfig)
     services: ServicesConfig = field(default_factory=ServicesConfig)
     environment: EnvironmentConfig = field(default_factory=EnvironmentConfig)
     places: PlacesConfig = field(default_factory=PlacesConfig)
@@ -508,12 +518,42 @@ def _parse_storage(table: dict[str, object], warnings: list[str]) -> StorageConf
 
 
 def _parse_network(table: dict[str, object], warnings: list[str]) -> NetworkConfig:
+    domain = _read_str(
+        table,
+        "connectivity_domain",
+        "example.com",
+        section="network",
+        warnings=warnings,
+        strip=True,
+    )
     return NetworkConfig(
         hide_loopback=_read_bool(
             table, "hide_loopback", False, section="network", warnings=warnings
         ),
         hide_virtual=_read_bool(
             table, "hide_virtual", False, section="network", warnings=warnings
+        ),
+        show_listening_ports=_read_bool(
+            table, "show_listening_ports", True, section="network", warnings=warnings
+        ),
+        hide_localhost_ports=_read_bool(
+            table, "hide_localhost_ports", False, section="network", warnings=warnings
+        ),
+        check_public_ip=_read_bool(
+            table, "check_public_ip", False, section="network", warnings=warnings
+        ),
+        connectivity_domain=domain or "example.com",
+    )
+
+
+def _parse_devices(table: dict[str, object], warnings: list[str]) -> DevicesConfig:
+    return DevicesConfig(
+        hide_disconnected_bluetooth=_read_bool(
+            table,
+            "hide_disconnected_bluetooth",
+            False,
+            section="devices",
+            warnings=warnings,
         ),
     )
 
@@ -621,6 +661,7 @@ def load_config(config_path: str | Path | None = None) -> tuple[AppConfig, str |
             compute=_parse_compute(_table(raw, "compute", warnings), warnings),
             storage=_parse_storage(_table(raw, "storage", warnings), warnings),
             network=_parse_network(_table(raw, "network", warnings), warnings),
+            devices=_parse_devices(_table(raw, "devices", warnings), warnings),
             services=_parse_services(_table(raw, "services", warnings), warnings),
             environment=_parse_environment(_table(raw, "environment", warnings), warnings),
             places=_parse_places(raw, warnings),
@@ -709,6 +750,18 @@ file_manager_terminal = {"true" if file_manager_terminal else "false"}
 hide_loopback = false
 # Hide veth*, docker*, virbr*, and br-* interfaces
 hide_virtual = false
+# Show the listening TCP/UDP ports table
+show_listening_ports = true
+# Hide services bound only to 127.0.0.1 / ::1
+hide_localhost_ports = false
+# On-demand connectivity diagnostics may query a public IP service
+check_public_ip = false
+# Domain resolved by the on-demand connectivity diagnostics (t)
+connectivity_domain = "example.com"
+
+[devices]
+# Hide Bluetooth devices that are neither connected nor paired
+hide_disconnected_bluetooth = false
 
 [services]
 show_running = true

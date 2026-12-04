@@ -6,7 +6,14 @@ import urwid
 
 from homebase.config import AppConfig
 from homebase.core import network
-from homebase.models import NetworkData, NetworkInterface, NetworkShare
+from homebase.models import (
+    ConnectivityReport,
+    ListeningPort,
+    NetworkData,
+    NetworkInterface,
+    NetworkShare,
+    VpnStatus,
+)
 from homebase.strings import Strings
 from homebase.ui.views.base import BaseView, ViewCallbacks
 from homebase.ui.widgets import Card, KeyValueRow, SelectableRow, format_bytes, normalize_shortcut
@@ -126,6 +133,103 @@ class NetworkView(BaseView):
 
         return Card(s.network.shares_card_title, widgets)
 
+    def _build_listening_ports_card(self, data: NetworkData) -> Card:
+        s = self._strings
+        widgets: list[urwid.Widget] = []
+        if not data.listening_ports:
+            widgets.append(urwid.Text(("muted", s.network.no_listening_ports)))
+            return Card(s.network.listening_ports_card_title, widgets)
+
+        widgets.append(
+            urwid.Columns(
+                [
+                    ("fixed", 8, urwid.Text(("header", s.network.col_protocol), wrap="clip")),
+                    ("weight", 2, urwid.Text(("header", s.network.col_bind), wrap="clip")),
+                    ("fixed", 7, urwid.Text(("header", s.network.col_port), align="right", wrap="clip")),
+                    ("weight", 2, urwid.Text(("header", s.network.col_process), wrap="clip")),
+                    ("fixed", 7, urwid.Text(("header", s.network.col_pid), align="right", wrap="clip")),
+                ],
+                dividechars=1,
+            )
+        )
+        for port in data.listening_ports:
+            row = urwid.Columns(
+                [
+                    ("fixed", 8, urwid.Text(("key", port.protocol), wrap="clip")),
+                    ("weight", 2, urwid.Text(port.bind_address, wrap="clip")),
+                    ("fixed", 7, urwid.Text(str(port.port), align="right", wrap="clip")),
+                    ("weight", 2, urwid.Text(port.process or "—", wrap="clip")),
+                    (
+                        "fixed",
+                        7,
+                        urwid.Text(
+                            str(port.pid) if port.pid is not None else "—",
+                            align="right",
+                            wrap="clip",
+                        ),
+                    ),
+                ],
+                dividechars=1,
+            )
+            widgets.append(SelectableRow(row, payload=port, hint_kind="listening_port"))
+        return Card(s.network.listening_ports_card_title, widgets)
+
+    def _build_vpn_card(self, data: NetworkData) -> Card | None:
+        if data.vpn is None:
+            return None
+        s = self._strings
+        vpn = data.vpn
+        widgets: list[urwid.Widget] = [
+            KeyValueRow(s.network.vpn_state_label, f"{vpn.backend} / {vpn.state}"),
+        ]
+        if vpn.self_ip:
+            widgets.append(KeyValueRow(s.network.vpn_self_label, vpn.self_ip))
+        if vpn.exit_node:
+            widgets.append(KeyValueRow(s.network.vpn_exit_label, vpn.exit_node))
+        widgets.append(
+            KeyValueRow(
+                s.network.vpn_peers_label,
+                f"{vpn.peers_online}/{vpn.peers_total}",
+            )
+        )
+        if vpn.interfaces:
+            widgets.append(
+                KeyValueRow(s.network.vpn_interfaces_label, ", ".join(vpn.interfaces))
+            )
+        return Card(s.network.vpn_card_title, widgets)
+
+    def _run_diagnostics(self) -> None:
+        s = self._strings
+        self._callbacks.show_status(s.status.connectivity_running)
+        self._callbacks.redraw()
+        report = network.run_connectivity_check(
+            self._config.general.command_timeout,
+            domain=self._config.network.connectivity_domain,
+            check_public_ip=self._config.network.check_public_ip,
+        )
+        self._callbacks.open_text_modal(
+            s.network.diagnostics_title,
+            self._format_connectivity_report(report),
+        )
+
+    def _format_connectivity_report(self, report: ConnectivityReport) -> str:
+        s = self._strings
+        lines = [
+            f"{s.network.gateway_label}: {report.gateway or '—'}",
+            f"{s.network.diag_gateway_reachable}: {s.network.yes if report.gateway_ok else s.network.no}",
+            f"{s.network.diag_dns_resolution}: {s.network.ok if report.dns_ok else s.network.failed}",
+        ]
+        if report.resolved_addresses:
+            lines.append(
+                f"{s.network.diag_resolved}: {', '.join(report.resolved_addresses)}"
+            )
+        if report.public_ipv4:
+            lines.append(f"{s.network.diag_public_ipv4}: {report.public_ipv4}")
+        if report.public_ipv6:
+            lines.append(f"{s.network.diag_public_ipv6}: {report.public_ipv6}")
+        lines.extend(report.messages)
+        return "\n".join(lines)
+
     def _rebuild(self) -> None:
         if self._data is None:
             self._replace_items([])
@@ -135,6 +239,11 @@ class NetworkView(BaseView):
             self._build_routing_card(self._data),
             self._build_shares_card(self._data),
         ]
+        if self._config.network.show_listening_ports:
+            cards.append(self._build_listening_ports_card(self._data))
+        vpn_card = self._build_vpn_card(self._data)
+        if vpn_card is not None:
+            cards.append(vpn_card)
         self._replace_items(cards)
 
     def _unmount_share(self, share: NetworkShare) -> None:
@@ -213,12 +322,19 @@ class NetworkView(BaseView):
             return payload.mac or payload.name
         if isinstance(payload, NetworkShare):
             return payload.mountpoint or payload.source
+        if isinstance(payload, ListeningPort):
+            if ":" in payload.bind_address:
+                return f"[{payload.bind_address}]:{payload.port}"
+            return f"{payload.bind_address}:{payload.port}"
         if isinstance(payload, str) and payload:
             return payload
         return None
 
     def handle_key(self, key: str) -> bool:
         key = normalize_shortcut(key)
+        if key == "t":
+            self._run_diagnostics()
+            return True
         row = self.get_focused_row()
         if row is None:
             return False
@@ -233,10 +349,12 @@ class NetworkView(BaseView):
 
     def get_context_actions(self) -> list[tuple[str, str, Callable[[], None]]]:
         row = self.get_focused_row()
-        if row is None:
-            return []
         s = self._strings
-        actions_list: list[tuple[str, str, Callable[[], None]]] = []
+        actions_list: list[tuple[str, str, Callable[[], None]]] = [
+            (s.modals.act_run_diagnostics, "t", self._run_diagnostics),
+        ]
+        if row is None:
+            return actions_list
         if isinstance(row.payload, NetworkShare):
             share = row.payload
             if not share.is_mounted:

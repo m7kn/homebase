@@ -112,6 +112,7 @@ def build_action_menu_modal(
     on_toggle_hidden: Callable[[], None],
     on_refresh: Callable[[], None],
     on_open_help: Callable[[], None],
+    on_export: Callable[[], None],
     on_quit: Callable[[], None],
     on_close: Callable[[], None],
 ) -> ModalDialog:
@@ -144,6 +145,7 @@ def build_action_menu_modal(
     items.append(urwid.Divider("─"))
     items.append(_ModalActionItem(strings.modals.act_toggle_hidden, ".", on_toggle_hidden))
     items.append(_ModalActionItem(strings.modals.act_refresh, "r", on_refresh))
+    items.append(_ModalActionItem(strings.modals.act_export_report, "e", on_export))
     items.append(_ModalActionItem(strings.modals.help_title, "?", on_open_help))
     items.append(_ModalActionItem(strings.modals.act_quit, "q", on_quit))
 
@@ -251,6 +253,35 @@ def build_unit_status_modal(
         strings.modals.close_hint,
         width=74,
         desired_rows=len(rows) + 4,
+        on_close=on_close,
+        close_keys=("esc", "enter", "q"),
+    )
+
+
+def build_text_modal(
+    strings: Strings,
+    title: str,
+    text: str,
+    *,
+    on_close: Callable[[], None],
+) -> ModalDialog:
+    """Build a generic scrollable text viewer modal."""
+    lines = text.splitlines() or [strings.common.no_data]
+    rows: list[urwid.Widget] = [
+        SelectableRow(
+            urwid.Text(line),
+            normal_attr="modal_item",
+            focus_attr="modal_focus",
+        )
+        for line in lines
+    ]
+    listbox = VimListBox(urwid.SimpleFocusListWalker(rows))
+    return ModalDialog(
+        title,
+        listbox,
+        strings.modals.close_hint,
+        width=84,
+        desired_rows=min(len(rows) + 4, 30),
         on_close=on_close,
         close_keys=("esc", "enter", "q"),
     )

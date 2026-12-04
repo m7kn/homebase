@@ -1,7 +1,7 @@
 """Shared base view and block-device action helpers for homebase views."""
 
 from collections.abc import Callable
-from typing import Protocol
+from typing import Any, Protocol
 
 import urwid
 
@@ -9,18 +9,28 @@ from homebase.config import AppConfig
 from homebase.core import storage
 from homebase.models import ActionResult, BlockDevice
 from homebase.strings import Strings
-from homebase.ui.widgets import Card, SelectableRow, VimListBox, normalize_shortcut
+from homebase.ui.widgets import (
+    Card,
+    FilterBar,
+    SelectableRow,
+    VimListBox,
+    normalize_shortcut,
+    widget_search_text,
+)
 
 
 class ViewCallbacks(Protocol):
     """Callbacks provided by the main App controller to views."""
 
     def show_status(self, message: str, *, is_error: bool = False) -> None: ...
+    def redraw(self) -> None: ...
     def copy_text(self, value: str) -> None: ...
     def open_path(self, path: str) -> None: ...
     def open_shell(self, path: str) -> None: ...
     def refresh_active(self, *, force_static: bool = False) -> None: ...
-    def open_unit_modal(self, unit_name: str) -> None: ...
+    def open_unit_modal(self, unit_name: str, scope: str = "system") -> None: ...
+    def open_text_modal(self, title: str, text: str) -> None: ...
+    def run_background(self, work: Callable[[], Any], on_complete: Callable[[Any], None], *, message: str) -> None: ...
     def on_view_focus_changed(self) -> None: ...
     def perform_storage_action(self, action: str, kname: str) -> ActionResult: ...
     def is_unmount_protected(self, mountpoint: str | None) -> bool: ...
@@ -42,15 +52,45 @@ class BaseView(urwid.WidgetWrap):
         self._walker = urwid.SimpleFocusListWalker([])
         self._listbox = VimListBox(self._walker)
         self._suppress_focus_signal = False
+        self._filter_query = ""
+        self._raw_items: list[urwid.Widget] = []
+        self._filter_bar = FilterBar(
+            on_change=self._on_filter_change,
+            on_submit=self._on_filter_submit,
+            on_cancel=self._on_filter_cancel,
+        )
+        self._filter_placeholder = urwid.WidgetPlaceholder(urwid.Text(""))
+        self._body = urwid.Pile(
+            [
+                ("pack", self._filter_placeholder),
+                ("weight", 1, self._listbox),
+            ]
+        )
         urwid.connect_signal(self._walker, "modified", self._on_walker_modified)
-        super().__init__(urwid.Padding(self._listbox, left=1, right=1))
+        super().__init__(urwid.Padding(self._body, left=1, right=1))
 
     def _on_walker_modified(self) -> None:
         if not self._suppress_focus_signal:
             self._callbacks.on_view_focus_changed()
 
-    def _replace_items(self, items: list[urwid.Widget]) -> None:
-        """Replace list contents while preserving outer and inner card focus position."""
+    def _filtered_items(self) -> list[urwid.Widget]:
+        if not self._filter_query:
+            return list(self._raw_items)
+        needle = self._filter_query.lower()
+        result: list[urwid.Widget] = []
+        for widget in self._raw_items:
+            if isinstance(widget, Card):
+                filtered = widget.filtered(self._filter_query)
+                if filtered is not None:
+                    result.append(filtered)
+            elif needle in widget_search_text(widget).lower():
+                result.append(widget)
+        if not result and self._raw_items:
+            result.append(urwid.Text(("muted", self._strings.common.no_data)))
+        return result
+
+    def _render_items(self) -> None:
+        items = self._filtered_items()
         prev_focus = self._walker.focus
         prev_widget, _ = self._walker.get_focus()
         prev_inner_focus = prev_widget.pile.focus_position if isinstance(prev_widget, Card) else None
@@ -76,6 +116,46 @@ class BaseView(urwid.WidgetWrap):
         finally:
             self._suppress_focus_signal = False
         self._callbacks.on_view_focus_changed()
+
+    def _replace_items(self, items: list[urwid.Widget]) -> None:
+        """Replace list contents while preserving outer and inner card focus position."""
+        self._raw_items = list(items)
+        self._render_items()
+
+    def _on_filter_change(self, text: str) -> None:
+        self._filter_query = text
+        self._render_items()
+
+    def _on_filter_submit(self, text: str) -> None:
+        self._filter_query = text
+        self._render_items()
+        self._filter_placeholder.original_widget = urwid.Text("")
+        self._body.focus_position = 1
+        self._callbacks.on_view_focus_changed()
+
+    def _on_filter_cancel(self) -> None:
+        self.deactivate_filter(clear=True)
+
+    def activate_filter(self) -> None:
+        """Show the incremental filter bar and focus its edit widget."""
+        self._filter_placeholder.original_widget = self._filter_bar
+        self._filter_bar.activate(self._filter_query)
+        self._body.focus_position = 0
+        self._callbacks.on_view_focus_changed()
+
+    def deactivate_filter(self, *, clear: bool = True) -> None:
+        """Hide the filter bar and optionally clear the active filter."""
+        if clear:
+            self._filter_query = ""
+        self._filter_bar.deactivate()
+        self._filter_placeholder.original_widget = urwid.Text("")
+        self._body.focus_position = 1
+        self._render_items()
+        self._callbacks.on_view_focus_changed()
+
+    @property
+    def filter_query(self) -> str:
+        return self._filter_query
 
     def get_focused_row(self) -> SelectableRow | None:
         """Return currently focused SelectableRow (including inside Cards), or None."""
