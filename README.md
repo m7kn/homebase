@@ -8,7 +8,7 @@ A lightweight, keyboard-driven terminal system dashboard (TUI) for Linux built w
 
 - **1. Overview** – System identity, interactive drives/partitions list, CPU/RAM/Swap/GPU resource snapshot, and active network status.
 - **2. Compute** – CPU details & frequencies, memory/swap, GPU & VRAM (`nvidia-smi` / AMD DRM sysfs), and hwmon temperature/fan sensors.
-- **3. Storage** – Hierarchical block device tree (`lsblk` + `findmnt` + `smartctl`), unmounted volume discovery, passwordless D-Bus `udisksctl` mount / unmount / safe power-off, and UUID clipboard copy.
+- **3. Storage** – Hierarchical block device tree (`lsblk` + `findmnt` + `udisksctl` SMART), unmounted volume discovery, system/virtual mount toggle, passwordless D-Bus `udisksctl` mount / unmount / safe power-off (with interactive Polkit auth fallback), and UUID clipboard copy.
 - **4. Network** – Interfaces (state, MAC, IPv4/IPv6, link speed, RX/TX, VPN detection), default gateway & DNS, and SMB/NFS/SSHFS shares (`findmnt` + `/etc/fstab`).
 - **5. Devices** – Batteries, USB peripherals, and PCIe controllers/cards (`lsusb` + `lspci`).
 - **6. Services** – `systemd` system state, failed units list, running services, and a scrollable `systemctl status` log viewer.
@@ -17,19 +17,49 @@ A lightweight, keyboard-driven terminal system dashboard (TUI) for Linux built w
 
 ## Requirements
 
-- Python `>= 3.12`
-- `urwid >= 2.6.0`
-- Standard Linux CLI utilities (`lsblk`, `findmnt`, `ip`)
-- Optional utilities with graceful fallback: `udisksctl`, `lspci`, `lsusb`, `smartctl`, `nvidia-smi`, `sensors`, `systemctl`, `wl-copy` / `xclip` / `xsel`, and terminal file managers (`yazi`, `ranger`, `lf`, `mc`, `nnn`)
+- **Prebuilt binary (`Linux x86_64`):** No Python installation required.
+- **Running from source:** Python `>= 3.12` and `urwid >= 2.6.0`.
+- **Standard Linux CLI utilities:** `lsblk`, `findmnt`, `ip`.
+- **Optional utilities (graceful fallback when absent):** `udisksctl` (`udisks2`), `lspci` (`pciutils`), `lsusb` (`usbutils`), `smartctl`, `nvidia-smi`, `sensors`, `systemctl`, `wl-copy` / `xclip` / `xsel`, `xdg-open`, and terminal file managers (`yazi`, `ranger`, `lf`, `mc`, `nnn`, `vifm`).
 
 ## Installation & Running
+
+### Quick Install (Prebuilt Linux `x86_64` Binary)
+
+Download and install the latest release binary to `~/.local/bin/homebase` (with SHA-256 verification) using `install.sh`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/m7kn/homebase/main/install.sh | bash
+```
+
+Install a specific version or install system-wide to `/usr/local/bin`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/m7kn/homebase/main/install.sh | bash -s -- --version v0.2.0 --system
+```
+
+To uninstall:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/m7kn/homebase/main/install.sh | bash -s -- --uninstall
+```
+
+*(You can also download `homebase-linux-x86_64` and `homebase-linux-x86_64.sha256` directly from the [GitHub Releases](https://github.com/<OWNER>/homebase/releases) page and install manually with `install -Dm755 homebase-linux-x86_64 ~/.local/bin/homebase`.)*
+
+### Install from Source
 
 ```bash
 pip install -e .
 homebase
 ```
 
-Or run directly from source:
+Or using `uv`:
+
+```bash
+uv run homebase
+```
+
+Or run directly without installing:
 
 ```bash
 PYTHONPATH=src python3 -m homebase
@@ -55,9 +85,9 @@ PYTHONPATH=src python3 -m homebase
 | `Enter` / `o` | Open in file manager (or view unit logs in Services) |
 | `s` | Open interactive subshell in selected path |
 | `m` / `u` | Mount / Unmount selected partition or share |
-| `P` | Safely power off drive (`udisksctl power-off`) |
+| `P` | Safely power off removable drive (`udisksctl power-off`) |
 | `c` | Copy primary identifier (UUID, IP, unit name, path) |
-| `.` | Toggle system mounts visibility (`/boot`, `tmpfs`, `loop`) |
+| `.` | Toggle system & virtual mounts visibility (`tmpfs`, `proc`, `sysfs`, etc.) |
 | `r` / `F5` | Force refresh active view |
 | `F10` / `Space` / `:` | Open context-sensitive Actions menu |
 | `?` / `F1` | Open Help & tool diagnostics |
@@ -93,7 +123,7 @@ found, `file_manager` stays empty and `xdg-open` is used.
 - `--init-config` – write the commented default template (refuses to overwrite unless `--force` is passed)
 - `--print-config` – print the default template to stdout and exit
 - `--config PATH` – load a specific config file
-- `--version` – print the version (falls back to `0.1.0` in one-file builds)
+- `--version` – print the version
 
 ### Sections
 
@@ -101,7 +131,7 @@ found, `file_manager` stays empty and `xdg-open` is used.
 - `[ui]` – `sidebar_width`, `show_footer_hints`
 - `[theme]` – `preset` (`dark` / `solarized` / `light`) plus optional `border`, `accent`, `ok`, `warn`, `err`, `muted`, `selected_bg`, `selected_fg` overrides
 - `[compute]` – `unit_system` (`binary` GiB/MiB or `decimal` GB/MB), `temp_unit` (`celsius` / `fahrenheit`), and `cpu_*`, `ram_*`, `temp_*` warn/crit thresholds
-- `[storage]` – loop/zram hiding, `excluded_fstypes`, `excluded_mountpoints`, `protected_mountpoints`, `usage_warn` / `usage_crit`, `file_manager` (empty = `xdg-open`, otherwise auto-detected terminal or graphical manager, e.g. `"thunar"`), and `file_manager_terminal` (`false` = graphical, launched silently in the background; `true` = terminal file manager such as `yazi`, `ranger`, `lf`, `mc`, `nnn`, `vifm`, run in the current terminal)
+- `[storage]` – loop/zram hiding, `excluded_fstypes`, `excluded_mountpoints`, `protected_mountpoints`, `usage_warn` / `usage_crit`, `file_manager` (empty = `xdg-open`, otherwise auto-detected terminal or graphical manager, e.g. `"yazi"` or `"thunar"`), and `file_manager_terminal` (`false` = graphical, launched silently in the background; `true` = terminal file manager such as `yazi`, `ranger`, `lf`, `mc`, `nnn`, `vifm`, run in the current terminal)
 - `[network]` – `hide_loopback`, `hide_virtual` (`veth*`, `docker*`, `virbr*`, `br-*`)
 - `[services]` – `show_running`, `pinned_units`, `ignored_failed_units`
 - `[environment]` – `extra_key_variables`, `mask_sensitive`, `sensitive_patterns`, `unmasked_whitelist`
@@ -177,15 +207,17 @@ file manager filled in). You can also generate the full commented template with
 
 ## Building a Standalone Binary with Nuitka
 
-All eight views are explicitly imported in `src/homebase/ui/views/__init__.py` (no dynamic `importlib` loading), making `homebase` ready for Nuitka `--onefile` compilation:
+Build a single self-contained Linux `x86_64` binary (including `urwid` submodules and package metadata):
 
 ```bash
-PYTHONPATH=src python3 -m nuitka \
-  --onefile \
-  --standalone \
-  --follow-imports \
+PYTHONPATH=src uv run python -m nuitka \
+  --mode=onefile \
   --include-package=homebase \
-  --enable-plugin=anti-bloat \
-  --output-filename=homebase \
+  --include-package=urwid \
+  --include-distribution-metadata=homebase \
+  --remove-output \
+  --output-filename=homebase-linux-x86_64 \
   src/homebase/__main__.py
 ```
+
+Install the locally built binary with `./install.sh --local` (or `install -Dm755 homebase-linux-x86_64 ~/.local/bin/homebase`).
