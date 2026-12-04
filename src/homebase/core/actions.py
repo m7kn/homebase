@@ -1,12 +1,14 @@
 """Clipboard integration and external tool detection (file manager, shell, diagnostics)."""
 
+import base64
 import os
 import shlex
 import shutil
 import subprocess
+import sys
 
 from homebase.config import AppConfig
-from homebase.core.runner import check_tool, run_command
+from homebase.core.runner import check_tool, get_default_timeout
 from homebase.models import ActionResult
 
 
@@ -21,26 +23,69 @@ def detect_clipboard_tool() -> str | None:
     return None
 
 
+def _copy_via_osc52(text: str) -> ActionResult:
+    """Copy text using the OSC 52 terminal escape sequence.
+
+    OSC 52 asks the terminal emulator itself to populate the system clipboard,
+    so it works even when no standalone clipboard utility is installed (or when
+    the desktop session does not expose one over the current connection).
+    """
+    encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    sequence = f"\x1b]52;c;{encoded}\x07"
+    try:
+        stream = sys.__stdout__ or sys.stdout
+        stream.write(sequence)
+        stream.flush()
+    except (AttributeError, OSError, ValueError) as exc:
+        return ActionResult(
+            success=False,
+            message=f"Clipboard unavailable: {exc}",
+        )
+    return ActionResult(success=True, message=text)
+
+
 def copy_to_clipboard(text: str) -> ActionResult:
-    """Copy text to the system clipboard using wl-copy, xclip, or xsel."""
+    """Copy text to the system clipboard using wl-copy, xclip, or xsel.
+
+    These utilities fork a background process that owns the clipboard until it
+    is replaced. Detaching them with ``start_new_session`` and discarding their
+    stdio keeps the child from holding our pipe descriptors open, which would
+    otherwise make a capturing ``subprocess.run`` wait until the timeout.
+    """
     if not text:
         return ActionResult(success=False, message="Nothing to copy")
 
     tool = detect_clipboard_tool()
-    if tool is None:
-        return ActionResult(success=False, message="wl-copy / xclip / xsel")
+    if tool is not None:
+        if tool == "wl-copy":
+            cmd = ["wl-copy"]
+        elif tool == "xclip":
+            cmd = ["xclip", "-selection", "clipboard"]
+        else:
+            cmd = ["xsel", "--clipboard", "--input"]
 
-    if tool == "wl-copy":
-        cmd = ["wl-copy"]
-    elif tool == "xclip":
-        cmd = ["xclip", "-selection", "clipboard"]
-    else:
-        cmd = ["xsel", "--clipboard", "--input"]
+        timeout = get_default_timeout()
+        try:
+            subprocess.run(
+                cmd,
+                input=text,
+                text=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                timeout=timeout,
+                check=True,
+            )
+        except FileNotFoundError:
+            pass
+        except subprocess.TimeoutExpired:
+            pass
+        except (subprocess.CalledProcessError, OSError):
+            pass
+        else:
+            return ActionResult(success=True, message=text)
 
-    res = run_command(cmd, input_text=text)
-    if res.ok:
-        return ActionResult(success=True, message=text)
-    return ActionResult(success=False, message=res.error or f"Clipboard failed ({tool})")
+    return _copy_via_osc52(text)
 
 
 def detect_shell(configured: str = "") -> str:
